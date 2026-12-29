@@ -219,7 +219,7 @@ def read_config(folder):
         with open(path, encoding="utf-8-sig") as f:
             data = json.load(f)
         nets = data.get("redes") or default_networks()
-        limits = {**cm.LIMITS, **{k: tuple(v) for k, v in data.get("limites", {}).items()}}
+        limits = {**cm.LIMITS, **{k: (float(low), float(high)) for k, (low, high) in data.get("limites", {}).items()}}
         for n in nets:
             if n["grupo"] not in ("fn0", "fn"):
                 raise cm.SpraiError(tr("{config}: the group (grupo) of {file} must be fn0 or fn.",

@@ -22,6 +22,7 @@ def window(tmp_path, monkeypatch):
     w = gui.Window(settings)
     w.errors = []
     monkeypatch.setattr(w, "error", w.errors.append)
+    monkeypatch.setattr(gui.ShipDialog, "exec", lambda dialog: 1)      # accepted as it is
     monkeypatch.setattr(QtWidgets.QMessageBox, "information", lambda *a: None)
     w.show()
     app.processEvents()
@@ -135,6 +136,48 @@ def test_parameters_of_each_ship(window, weights):  # noqa: F811
     write(w.event_editors["prop"][1][0], "3")
     w.compute()
     assert "Ship 3, propeller" in w.errors.pop()
+
+
+def test_ships_are_checked_before_adding_them(window, weights, monkeypatch, tmp_path):  # noqa: F811
+    import json
+    import shutil
+    w = window
+    assert w.range_state.text().startswith("✓")
+
+    def fill(dialog):                                    # what the user does in the window of a new ship
+        assert dialog.add.isEnabled() and dialog.add.text() == "Add ship"
+        dialog.edits["B"].setText("x")
+        assert not dialog.add.isEnabled()
+        dialog.edits["B"].setText("50")
+        assert dialog.add.isEnabled() and dialog.add.text() == "Add ship"
+        dialog.edits["T"].setText("9")
+        assert dialog.add.text() == "Add anyway" and "B/T" in dialog.state.text()
+        dialog.edits["XG"].setText("80")
+        return answer
+    monkeypatch.setattr(gui.ShipDialog, "exec", fill)
+    answer = 0
+    w.add_ship()
+    assert w.ship_table.rowCount() == 1                  # cancelled
+    answer = 1
+    w.add_ship()
+    s = w.ships()
+    assert s.B.tolist() == [25.4, 50] and s.Xp.tolist() == [84.98, 80]
+    assert w.range_state.text().endswith("ship 2") and "✗ B/T" in w.range.labels["B/T"].text()
+    assert w.ship_events[1]["slam"][1][2] == "-9"        # the usual points of the new ship
+    column = cm.COLUMNS.index
+    marked = [c for c in cm.HULL if "training range" in w.ship_table.item(1, column(c)).toolTip()]
+    assert marked == ["B", "T"]
+
+    folder = str(tmp_path / "p")                         # other networks, trained with other ships
+    shutil.copytree(weights, folder)
+    path = gui.prd.write_config(folder)
+    data = json.load(open(path, encoding="utf-8"))
+    data["limites"]["B/T"] = [1, 6]
+    json.dump(data, open(path, "w", encoding="utf-8"))
+    w.set_folder(folder)
+    assert w.range_state.text().startswith("✓") and not w.ship_table.item(1, column("B")).toolTip()
+    w.ship_table.item(1, column("Cb")).setText("0,95")
+    assert w.range_state.text().endswith("ship 2") and "✗ Cb" in w.range.labels["Cb"].text()
 
 
 def test_drawing_follows_the_ship(window):

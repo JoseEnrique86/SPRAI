@@ -63,6 +63,17 @@ def _number(text):
     return float(text.replace(",", "."))
 
 
+def _numbers(texts):
+    """The values that are numbers, from the texts by column name."""
+    out = {}
+    for name, text in texts.items():
+        try:
+            out[name] = _number(text)
+        except ValueError:
+            pass
+    return out
+
+
 def _column_unit(name):
     return " [m]" if "[m]" in FIELDS[name] else ""
 
@@ -169,6 +180,94 @@ def _button(text, action):
     return b
 
 
+class RangeCheck(W.QWidget):
+    """Parameters of a ship compared with the range of the ships used to train the networks."""
+    GOOD, BAD = "#0a7d43", "#c2410c"
+
+    def __init__(self, columns=1):
+        super().__init__()
+        self.columns, self.labels = columns, {}
+        self.grid = W.QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setVerticalSpacing(4 if columns > 1 else 8)
+
+    def show_ship(self, ship, limits):
+        """Returns the names of the parameters outside the range."""
+        out = cm.training_check(ship, limits)
+        for k, (name, value, low, high, inside) in enumerate(out):
+            if name not in self.labels:
+                self.labels[name] = W.QLabel()
+                self.grid.addWidget(self.labels[name], k // self.columns, k % self.columns)
+            mark, colour = {True: ("✓", self.GOOD), False: ("✗", self.BAD), None: ("–", QUIET)}[inside]
+            text = "" if value is None else f" = {value:.3g}"
+            span = f"{low:g} … {high:g}"
+            if name == "Fn":
+                span = tr("0 or {range}", range=span)
+            self.labels[name].setText(
+                f"<span style='color: {colour}'><b>{mark} {name}{text}</b></span>{'<br>' if self.columns > 1 else ' &nbsp; '}"
+                f"<span style='color: {QUIET}; font-size: 11px'>{span}</span>")
+        return [name for name, *_, inside in out if inside is False]
+
+
+class ShipDialog(W.QDialog):
+    """Data of a new ship, checked before adding it."""
+
+    def __init__(self, parent, values, limits):
+        """values: texts by column name, taken from another ship."""
+        super().__init__(parent)
+        self.values, self.limits, self.edits = dict(values), limits, {}
+        self.setWindowTitle(tr("Add ship"))
+        box, top, form = W.QVBoxLayout(self), W.QHBoxLayout(), W.QGridLayout()
+        for k, name in enumerate(cm.HULL):
+            edit = self.edits[name] = W.QLineEdit(values[name])
+            edit.setFixedWidth(90)
+            edit.textChanged.connect(self._check)
+            form.addWidget(W.QLabel(f"<b>{name}</b>"), k, 0)
+            form.addWidget(edit, k, 1)
+            form.addWidget(W.QLabel(tr(FIELDS[name])), k, 2)
+        top.addLayout(form)
+        group, inner = W.QGroupBox(tr("Training range of the networks")), W.QVBoxLayout()
+        group.setLayout(inner)
+        self.range = RangeCheck()
+        inner.addWidget(self.range)
+        inner.addStretch()
+        top.addWidget(group, 1)
+        box.addLayout(top)
+        self.state = W.QLabel()
+        self.state.setWordWrap(True)
+        self.state.setMinimumHeight(36)
+        box.addWidget(self.state)
+        line = W.QHBoxLayout()
+        line.addStretch()
+        line.addWidget(_button(tr("Cancel"), self.reject))
+        self.add = _button("", self.accept)
+        self.add.setDefault(True)
+        line.addWidget(self.add)
+        box.addLayout(line)
+        self._check()
+
+    def _check(self, *_):
+        self.values.update({name: edit.text().strip() for name, edit in self.edits.items()})
+        numbers = _numbers(self.values)
+        outside = self.range.show_ship(numbers, self.limits)
+        try:
+            cm.Ships([[numbers[c] for c in cm.COLUMNS]])
+            valid = True
+        except (KeyError, cm.SpraiError):
+            valid = False
+        if not valid:
+            text, colour = tr("A value is missing or is not valid."), RangeCheck.BAD
+        elif outside:
+            text, colour = tr("Outside the range used to train the networks: {names}. The prediction may not be reliable.",
+                              names=", ".join(outside)), RangeCheck.BAD
+        else:
+            text, colour = tr("The ship is within the range used to train the networks."), RangeCheck.GOOD
+        self.state.setText(text)
+        self.state.setStyleSheet(f"font-weight: bold; color: {colour}")
+        self.add.setText(tr("Add anyway") if valid and outside else tr("Add ship"))
+        self.add.setEnabled(valid)
+
+
 class Banner(W.QFrame):
     """Presentation of the program: logo, name, what it is and what it does."""
 
@@ -234,6 +333,7 @@ class Window(W.QMainWindow):
         super().__init__()
         self.settings = settings or QtCore.QSettings("SPRAI", "SPRAI")
         self.results = None
+        self.limits = cm.LIMITS
         self.resize(1180, 800)
         self.setWindowIcon(QtGui.QIcon(QtGui.QPixmap.fromImage(logo.image())))
         set_language(self.settings.value("language", "en"))
@@ -338,6 +438,8 @@ class Window(W.QMainWindow):
         self.folder.setText(folder)
         states = self.attempt(prd.check_folder, folder)
         self.net_table.setRowCount(0)
+        self.limits = cm.LIMITS if states is None else prd.read_config(folder)[1]
+        self._check_ranges()
         if states is None:
             self.net_state.setText(tr("The folder cannot be used."))
             return
@@ -393,10 +495,12 @@ class Window(W.QMainWindow):
         box.addLayout(top, 1)
 
         line = W.QHBoxLayout()
-        for text, action in ((tr("Add ship"), self.add_ship), (tr("Remove ship"), self.remove_ship),
+        for text, action in ((tr("Add ship…"), self.add_ship), (tr("Remove ship"), self.remove_ship),
                              (tr("Import CSV…"), self.import_ships), (tr("Save CSV…"), self.export_ships)):
             line.addWidget(_button(text, action))
-        line.addStretch()
+        self.range_state = W.QLabel()
+        line.addSpacing(12)
+        line.addWidget(self.range_state, 1)
         box.addLayout(line)
 
         table = self.ship_table = _table(0, [c + _column_unit(c) for c in cm.COLUMNS], editable=True)
@@ -405,7 +509,7 @@ class Window(W.QMainWindow):
             table.setColumnHidden(i, name not in cm.HULL)
         table.horizontalHeader().setSectionResizeMode(W.QHeaderView.ResizeMode.Stretch)
         table.horizontalHeader().setMinimumSectionSize(48)
-        table.setFixedHeight(200)
+        table.setFixedHeight(166)
         table.itemChanged.connect(self._ship_changed)
         table.currentCellChanged.connect(self._cell_selected)
         box.addWidget(table)
@@ -486,8 +590,39 @@ class Window(W.QMainWindow):
             self.event_editors[kind] = (check, edits)
         grid.setColumnStretch(0, 1)
         box.addLayout(grid)
+
+        self.range_title = heading("")
+        self.range = RangeCheck(3)
+        box.addWidget(self.range)
         box.addStretch()
         return panel
+
+    def _check_ranges(self):
+        """Compare the ships with those used for training: the selected one in the panel, all in the table."""
+        table, out = self.ship_table, []
+        table.blockSignals(True)
+        for n in range(table.rowCount()):
+            values = _numbers(self._values(n))
+            bad = [r for r in cm.training_check(values, self.limits) if r[-1] is False]
+            if bad:
+                out.append(str(n + 1))
+            notes = {}                                    # column -> why it is marked
+            for name, value, low, high, _ in bad:
+                for column in name.split("/") if name in ("L/B", "B/T") else [name.split("/")[0]]:
+                    notes.setdefault(column, []).append(
+                        tr("{name} = {value:.3g}, training range {low:g} to {high:g}", name=name, value=value, low=low, high=high))
+            for i, column in enumerate(cm.HULL):
+                item = table.item(n, i)
+                if item:
+                    item.setBackground(QtGui.QColor("#ffe0cc") if column in notes else QtGui.QBrush())
+                    item.setForeground(QtGui.QColor("#7a2a08") if column in notes else QtGui.QBrush())
+                    item.setToolTip("\n".join(notes.get(column, [])))
+        table.blockSignals(False)
+        if table.rowCount():
+            self.range.show_ship(_numbers(self._values(self._row())), self.limits)
+        self.range_state.setText(tr("⚠ Outside the training range: ship {list}", list=", ".join(out)) if out else
+                                 tr("✓ All the ships are within the training range"))
+        self.range_state.setStyleSheet(f"color: {RangeCheck.BAD if out else RangeCheck.GOOD}")
 
     def _row(self):
         return max(self.ship_table.currentRow(), 0)
@@ -532,6 +667,7 @@ class Window(W.QMainWindow):
     def _ship_changed(self, item):
         if item.row() == self._row() and item.row() < len(self.ship_events) and item.column() < len(cm.HULL):
             self._sketch(cm.COLUMNS[item.column()])
+            self._check_ranges()
 
     def _show_ship(self, n):
         """Show in the panel the parameters of a ship."""
@@ -548,7 +684,9 @@ class Window(W.QMainWindow):
                 edit.setText(text)
         self.point_title.setText(tr("Calculation point of ship {n}", n=n + 1))
         self.event_title.setText(tr("Events of ship {n}", n=n + 1))
+        self.range_title.setText(tr("Training range, ship {n}", n=n + 1))
         self.sketch_box.setTitle(tr("Ship {n}", n=n + 1))
+        self._check_ranges()
 
     def _sketch(self, active=None):
         """Drawing of the selected ship. While a value is not valid the last drawing is kept."""
@@ -610,9 +748,17 @@ class Window(W.QMainWindow):
         self.ship_events.append(events or self._usual_events(self._values(n)))
 
     def add_ship(self):
-        """A copy of the current ship."""
+        """Ask for the data of a new ship, starting from the current one, and check them before adding it."""
         n = self._row()
-        self._append(list(self._values(n).values()), dict(self.ship_events[n]))
+        old = self._values(n)
+        dialog = ShipDialog(self, old, self.limits)
+        if not dialog.exec():
+            return
+        new = dialog.values
+        if old["Xp"] == old["XG"]:                        # the calculation point stays at the centre of gravity
+            new["Xp"] = new["XG"]
+        same = all(new[c] == old[c] for c in ("L", "T"))
+        self._append(list(new.values()), dict(self.ship_events[n]) if same else None)
         self._select(self.ship_table.rowCount() - 1)
 
     def remove_ship(self):

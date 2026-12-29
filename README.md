@@ -9,7 +9,7 @@ Las redes predicen los coeficientes hidrodinámicos (masa añadida, amortiguamie
 ## Uso
 
 1. **Inicio y Redes:** presenta el programa y permite elegir las redes. Elige la carpeta con los ficheros `.h5`. El programa indica cuáles son correctos, cuáles faltan y cuáles no encajan.
-2. **Buque y mar:** cada fila de la tabla es un buque; también se importan de un CSV como `input_example.csv`. *Parámetros de cálculo* define la mar, el punto de cálculo y los sucesos (embarque de agua, slamming y emersión de la hélice) del buque seleccionado, cada uno con las coordenadas X, Y, Z del punto que se estudia, y el modelo 3D muestra sus parámetros: se gira arrastrando y se acerca con la rueda. Después, pulsa *Calcular*.
+2. **Buque y mar:** cada fila de la tabla es un buque; también se importan de un CSV como `input_example.csv`. *Parámetros de cálculo* define la mar, el punto de cálculo y los sucesos (embarque de agua, slamming y emersión de la hélice) del buque seleccionado, cada uno con las coordenadas X, Y, Z del punto que se estudia, y el modelo 3D muestra sus parámetros: se gira arrastrando y se acerca con la rueda. *Añadir buque* pide sus datos y los compara con el rango de entrenamiento de las redes antes de añadirlo; los valores fuera de rango también quedan marcados en la tabla. Después, pulsa *Calcular*.
 3. **Resultados:** una ventana para los 6 movimientos, otra para las fuerzas y otras para la masa añadida y el amortiguamiento, siempre de 6 en 6. Doble clic en una gráfica la amplía. *Guardar resultados* crea una carpeta nueva con los formatos elegidos y un `case.npz`, que se puede volver a abrir.
 
 El programa se abre en inglés. El botón de arriba a la derecha lo cambia a español, y el idioma elegido se recuerda.
@@ -42,6 +42,18 @@ Las carpetas `WAMIT` y `HydroStar` incluyen un `README.txt` con ejes, unidades y
 | Nombre, entradas, orden de entradas o salidas | Pulsar *Crear redes.json* y editarlo en la carpeta de pesos |
 
 Las redes se guardan con `model.save("nombre.h5")` de Keras. Se admiten capas densas, BatchNormalization y Dropout, con activación sigmoide, ReLU, tanh o lineal. No hace falta TensorFlow.
+
+### Rango de entrenamiento
+
+El programa avisa cuando un buque queda fuera de estos rangos, pero permite calcularlo. Se cambian en `limites`, dentro de `redes.json`.
+
+| Parámetro | Rango | Origen |
+| --- | --- | --- |
+| `L/B`, `B/T` | 1,5 a 8 y 1 a 5,5 | Variaciones de los buques base (Romero-Tello et al. 2022 y 2025) |
+| `Cb`, `Cf`, `Cm` | 0,331 a 0,891; 0,625 a 0,946; 0,475 a 0,995 | Tabla 2 de 2022 |
+| `Xb/L`, `Zb/T` | 0,391 a 0,554 y -0,485 a -0,276 | Tabla 2 de 2022 |
+| `CC` | 0,70 a 0,99 | Tabla 10 de 2025 |
+| `Fn` | 0, o de 0,025 a 0,30 | Tabla 10 de 2025 |
 
 Entradas disponibles en `redes.json`: `B/L`, `T/L`, `Cb`, `Cf`, `Cm`, `CC`, `Xb/L`, `Zb/T`, `Fn`, `we` (frecuencia de encuentro) y `w` (frecuencia de la ola), estas dos para el buque de eslora unidad. Las salidas son `a11`…`a66`, `b11`…`b66` y las cargas, como `fx_cos@30`. Una salida `-` se ignora.
 

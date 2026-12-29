@@ -178,6 +178,16 @@ def test_config_file_changes_names_and_input_order(weights, tmp_path):
     assert any("Cb" in cm_text(w) for w in before.warnings) and not any("Cb" in cm_text(w) for w in after.warnings)
 
 
+def test_training_range():
+    def outside(**kw):
+        return [c[0] for c in cm.training_check(dict(zip(cm.COLUMNS, ship(**kw))), None) if c[-1] is False]
+    assert outside() == [] and outside(Fn=0) == [] and outside(Fn=.3) == []
+    assert outside(Fn=.01) == ["Fn"] and outside(Fn=.31) == ["Fn"]
+    assert outside(L=25.4 * 8, Xb=95) == [] and outside(L=25.4 * 8.1, Xb=95) == ["L/B"]
+    assert outside(Xb=60) == ["Xb/L"] and outside(Zb=-1) == ["Zb/T"] and outside(T=4, Zb=-1.8) == ["B/T"]
+    assert [c[1] for c in cm.training_check({"L": 100, "B": 0}) if c[0] in ("L/B", "Cb")] == [None, None]
+
+
 def test_only_the_needed_networks_are_required(weights, tmp_path):
     import shutil
     for s in prd.default_networks():

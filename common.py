@@ -11,7 +11,7 @@ from lang import tr
 ################################################################################################
 #                                     CONSTANTS                                                #
 ################################################################################################
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 
 RHO = 1025.0    # fluid density [kg/m3]
 GRAV = 9.8065   # gravity acceleration [m/s2]
@@ -60,13 +60,34 @@ HULL = ["L", "B", "T", "Cb", "Cf", "Cm", "CC", "Xb", "Zb", "XG", "YG", "ZG", "GM
 SEA = ["Mod", "Dir", "Tp", "Hs", "Xp", "Yp", "Zp"]     # they do not change the networks' results
 COLUMNS = HULL + ["beta"] + SEA
 
-# Range of the ships used for training (Romero-Tello et al. 2025, table 10)
-LIMITS = {"L/B": (2.36, 10.0), "B/T": (1.59, 9.04), "Cb": (0.33, 0.89), "Cf": (0.63, 0.95),
-          "Cm": (0.48, 0.99), "CC": (0.70, 0.99), "Fn": (0.025, 0.30)}
+# Range of the ships used for training. L/B and B/T: variations of the parent ships (section 4.1 of
+# Romero-Tello et al. 2022 and section 4 of Romero-Tello et al. 2025). CC and Fn: table 10 of 2025.
+# The others: table 2 of 2022. A redes.json in the weights folder can change them ("limites").
+LIMITS = {"L/B": (1.5, 8.0), "B/T": (1.0, 5.5), "Cb": (0.331, 0.891), "Cf": (0.625, 0.946), "Cm": (0.475, 0.995),
+          "CC": (0.70, 0.99), "Xb/L": (0.391, 0.554), "Zb/T": (-0.485, -0.276), "Fn": (0.025, 0.30)}
 
 
 class SpraiError(Exception):
     """Error with a message that can be shown to the user."""
+
+
+def training_check(ship, limits=None):
+    """Compare a ship with those used for training: list of (name, value, low, high, inside).
+
+    ship: values by column name. What cannot be computed has None in value and inside. Fn = 0 has its own networks.
+    """
+    out = []
+    for name, (low, high) in (limits or LIMITS).items():
+        top, _, bottom = name.partition("/")
+        try:
+            value = float(ship[top]) / (float(ship[bottom]) if bottom else 1.0)
+        except (KeyError, ValueError, ZeroDivisionError):
+            out.append((name, None, low, high, None))
+            continue
+        slack = 1e-9 * max(abs(low), abs(high))
+        inside = low - slack <= value <= high + slack or (name == "Fn" and value == 0)
+        out.append((name, value, low, high, bool(inside)))
+    return out
 
 
 ################################################################################################
@@ -112,18 +133,12 @@ class Ships:
 
     def warnings(self, limits=None):
         """Ship parameters outside the training range, as a list of messages [text, values]."""
-        limits = limits or LIMITS
         out = []
-        for i in range(len(self)):
-            values = {"L/B": self.L[i] / self.B[i], "B/T": self.B[i] / self.T[i],
-                      "Cb": self.Cb[i], "Cf": self.Cf[i], "Cm": self.Cm[i], "CC": self.CC[i]}
-            if self.Fn[i] > 0:
-                values["Fn"] = self.Fn[i]
-            for name, value in values.items():
-                if name in limits and not limits[name][0] <= value <= limits[name][1]:
+        for i, row in enumerate(self.table):
+            for name, value, low, high, inside in training_check(dict(zip(COLUMNS, row)), limits):
+                if inside is False and not (name == "Xb/L" and value < 0):
                     out.append(["Ship {n}: {name} = {value:.3g} is outside the training range ({low:g} to {high:g}).",
-                                dict(n=i + 1, name=name, value=float(value),
-                                     low=float(limits[name][0]), high=float(limits[name][1]))])
+                                dict(n=i + 1, name=name, value=value, low=float(low), high=float(high))])
             if self.Xb[i] < 0:
                 out.append(["Ship {n}: Xb is negative. It is measured from the stern, not from midship.",
                             dict(n=i + 1)])

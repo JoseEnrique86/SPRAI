@@ -293,4 +293,17 @@ Frecuencia de la ola y de encuentro [rad/s] de los buques con velocidad:
     "Accelerations, motion sickness, deck wetness, slamming and propeller emergence":
         "Aceleraciones, mareo, embarque de agua, slamming y emersión de la hélice",
     "Plots, tables and files for WAMIT, HydroStar and CSV": "Gráficas, tablas y ficheros WAMIT, HydroStar y CSV",
+    "Add ship…": "Añadir buque…",
+    "Add anyway": "Añadir de todos modos",
+    "0 or {range}": "0 o {range}",
+    "Training range of the networks": "Rango de entrenamiento de las redes",
+    "Training range, ship {n}": "Rango de entrenamiento, buque {n}",
+    "A value is missing or is not valid.": "Falta un valor o no es válido.",
+    "Outside the range used to train the networks: {names}. The prediction may not be reliable.":
+        "Fuera del rango con el que se entrenaron las redes: {names}. La predicción puede no ser fiable.",
+    "The ship is within the range used to train the networks.":
+        "El buque está dentro del rango con el que se entrenaron las redes.",
+    "{name} = {value:.3g}, training range {low:g} to {high:g}": "{name} = {value:.3g}, rango de entrenamiento de {low:g} a {high:g}",
+    "⚠ Outside the training range: ship {list}": "⚠ Fuera del rango de entrenamiento: buque {list}",
+    "✓ All the ships are within the training range": "✓ Todos los buques están dentro del rango de entrenamiento",
 }
