@@ -1,0 +1,45 @@
+name: Windows executable
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt pytest pyinstaller
+      - run: python -m pytest -q
+      - run: python logo.py sprai.ico
+      - run: pyinstaller --noconfirm --windowed --icon sprai.ico --name SPRAI main.py
+      - name: Check the executable without the Python of the machine
+        shell: pwsh
+        run: |
+          python tools/random_weights.py pesos_prueba
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          $p = Start-Process dist\SPRAI\SPRAI.exe -ArgumentList "--weights pesos_prueba --input input_example.csv --output salida --formats csv,wamit,hydrostar" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The computation failed: $($p.ExitCode)" }
+          if (-not (Get-ChildItem salida -Recurse -Filter case.npz)) { throw "No results" }
+          if (-not (Get-ChildItem salida -Recurse -Filter ship_1.hst)) { throw "No WAMIT files" }
+          $p = Start-Process dist\SPRAI\SPRAI.exe -PassThru
+          Start-Sleep 15
+          $p.Refresh()
+          if ($p.HasExited) { throw "The interface closed: $($p.ExitCode)" }
+          if ($p.MainWindowTitle -notlike "SPRAI*Seakeeping*") { throw "Unexpected window: '$($p.MainWindowTitle)'" }
+          Stop-Process -Id $p.Id
+      - run: Copy-Item input_example.csv, README.md dist\SPRAI
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPRAI-windows
+          path: dist/SPRAI
