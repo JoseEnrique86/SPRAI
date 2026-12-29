@@ -270,7 +270,7 @@ def save_all(r, parent, name=None, formats=("csv",)):
 
 def _info(r):
     return {"version": cm.VERSION, "date": r.date, "ships": len(r.ships),
-            "warnings": r.warnings, "events": r.events, "networks": r.networks}
+            "warnings": r.warnings, "events": r.events, "networks": r.networks, "estimated": r.ships.estimated}
 
 
 def save_case(r, path):
@@ -292,5 +292,6 @@ def load_case(path):
             r = cm.Results(cm.Ships(z["ships"]), **{k: z[k] for k in cm.ARRAYS})
     except (OSError, KeyError, ValueError):
         raise cm.SpraiError(tr("{file} is not a case saved by SPRAI.", file=os.path.basename(path))) from None
+    r.ships.estimated = info.get("estimated", r.ships.estimated)
     return dataclasses.replace(r, date=info["date"], warnings=info["warnings"],
                                networks=info["networks"], events=info["events"])

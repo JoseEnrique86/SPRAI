@@ -236,7 +236,7 @@ class View:
         p = self.project(self.extent)
         low, high = p.min(0), p.max(0)
         width, height = self.figure.get_size_inches()
-        left, right, bottom, top = .07, .93, .2 if self.points else .13, .84
+        left, right, bottom, top = .09, .9, .2 if self.points else .13, .84
         scale = max((high[0] - low[0]) / (right - left) / width, (high[1] - low[1]) / (top - bottom) / height) / self.zoom
         x, y = (low + high) / 2 - scale * np.array([width * ((left + right) / 2 - .5),
                                                       height * ((bottom + top) / 2 - .5)])

@@ -1,6 +1,6 @@
 # SPRAI
 
-Comportamiento en la mar de buques monocasco convencionales con redes neuronales artificiales.
+**Seakeeping prediction with AI.** Comportamiento en la mar de buques monocasco convencionales con redes neuronales artificiales.
 
 Las redes predicen los coeficientes hidrodinámicos (masa añadida, amortiguamiento y fuerzas de excitación), con y sin velocidad de avance. A partir de ellos el programa calcula RAOs, espectros de respuesta, movimientos, aceleraciones, magnitud subjetiva (SM) e índice de mareo (MSI).
 
@@ -9,10 +9,10 @@ Las redes predicen los coeficientes hidrodinámicos (masa añadida, amortiguamie
 ## Uso
 
 1. **Inicio y Redes:** presenta el programa y permite elegir las redes. Elige la carpeta con los ficheros `.h5`. El programa indica cuáles son correctos, cuáles faltan y cuáles no encajan.
-2. **Buque y mar:** cada fila de la tabla es un buque; también se importan de un CSV como `input_example.csv`. *Parámetros de cálculo* define la mar, el punto de cálculo y los sucesos (embarque de agua, slamming y emersión de la hélice) del buque seleccionado, cada uno con las coordenadas X, Y, Z del punto que se estudia, y el modelo 3D muestra sus parámetros: se gira arrastrando y se acerca con la rueda. *Añadir buque* pide sus datos y los compara con el rango de entrenamiento de las redes antes de añadirlo; los valores fuera de rango también quedan marcados en la tabla. Después, pulsa *Calcular*.
+2. **Buque y mar:** cada fila de la tabla es un buque; también se importan de un CSV como `input_example.csv`. *Parámetros de cálculo* define la mar, el punto de cálculo y los sucesos (embarque de agua, slamming y emersión de la hélice) del buque seleccionado, cada uno con las coordenadas X, Y, Z del punto que se estudia, y el modelo 3D muestra sus parámetros: se gira arrastrando y se acerca con la rueda. *Añadir buque* y *Editar buque* piden sus datos, permiten estimar los que no se conozcan y los comparan con el rango de entrenamiento de las redes antes de usarlos; los valores fuera de rango también quedan marcados en la tabla. Después, pulsa *Calcular*.
 3. **Resultados:** una ventana para los 6 movimientos, otra para las fuerzas y otras para la masa añadida y el amortiguamiento, siempre de 6 en 6. Doble clic en una gráfica la amplía. *Guardar resultados* crea una carpeta nueva con los formatos elegidos y un `case.npz`, que se puede volver a abrir.
 
-El programa se abre en inglés. El botón de arriba a la derecha lo cambia a español, y el idioma elegido se recuerda.
+El programa se abre en inglés. El botón de la parte inferior izquierda lo cambia a español, y el idioma elegido se recuerda.
 
 El ejecutable de Windows se genera en GitHub Actions (*Windows executable*, archivo `SPRAI-windows`). Se descomprime y se abre `SPRAI.exe`; no hace falta instalar Python.
 
@@ -23,6 +23,24 @@ pip install -r requirements.txt
 python main.py                                                        # interfaz
 python main.py --weights CARPETA --input input.csv --output CARPETA    # sin interfaz
 ```
+
+## Datos estimados
+
+En una fase preliminar bastan L, B, T y Cb (o el tipo de buque) y la altura del centro de gravedad ZG. El resto se puede estimar con la casilla *Estimar*, o dejando vacía su celda en la tabla o en el CSV. Los valores estimados se ven en cursiva azul y quedan anotados en los resultados.
+
+| Dato | Fórmula | Origen | Error medio |
+| --- | --- | --- | --- |
+| Cb | Media de los buques del mismo tipo | Apéndice A de 2025 | |
+| Cf | 0,739 + 0,314·Cb − 0,0224·L/B | Regresión con los 60 buques base | 0,04 |
+| Cm | 0,983 − 2,018·(1 − Cb)^3,5 | Regresión con 34 buques base, forma de la fórmula de la HSVA | 0,05 |
+| CC | 0,668 + 0,306·Cb/Cf | Regresión con 28 buques | 0,05 |
+| Xb | 0,487·L | Media de los 60 buques base | 0,03·L |
+| Zb | T·[(2,5 − Cb/Cf)/3 − 1] | Morrish | 0,01·T con Cf real |
+| XG | Xb | Buque sin trimado | |
+| GMT | (0,1216·Cf − 0,041)·B²/(T·Cb) + Zb − ZG | Inercia de D'Arcangelo | 0,004·L con Cf real |
+| GML | (0,35·Cf² − 0,405·Cf + 0,146)·L²/(T·Cb) + Zb − ZG | Inercia de D'Arcangelo | 4 % con Cf real |
+
+Los coeficientes se limitan al rango de entrenamiento. `python tools/fit_coefficients.py` repite las regresiones. Sus datos se han leído de las figuras 1 y 3 de Romero-Tello et al. (2025), y se han comprobado con los buques de evaluación del mismo artículo.
 
 ## Formatos de salida
 
@@ -77,12 +95,14 @@ Cada resultado guarda en `report.json` la huella SHA-256 de los ficheros usados,
 | `common.py` | Constantes, datos del buque y resultados |
 | `predict.py` | Lectura de las redes y coeficientes hidrodinámicos, con y sin velocidad |
 | `seakeeping.py` | RAOs, espectros y magnitudes de comportamiento |
+| `estimate.py` | Estimación de los datos que no se conocen |
 | `save.py` | Guardado y reapertura de resultados |
-| `gui.py` | Interfaz |
+| `gui.py`, `style.py` | Interfaz y su aspecto |
 | `drawing.py` | Modelo 3D del buque con sus parámetros |
 | `logo.py` | Logo del programa e icono del ejecutable |
 | `lang.py` | Textos en inglés y español |
 | `main.py` | Arranque |
+| `tools/fit_coefficients.py` | Datos y regresiones de `estimate.py` |
 | `tools/random_weights.py` | Crea redes con pesos aleatorios, solo para probar el programa |
 
 Pruebas: `python -m pytest`.

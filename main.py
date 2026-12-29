@@ -1,4 +1,4 @@
-"""SPRAI: seakeeping prediction based on artificial neural networks.
+"""SPRAI: seakeeping prediction with AI.
 
 Without arguments the graphic interface is opened. To compute without interface:
     python main.py --weights FOLDER --input input.csv --output FOLDER
@@ -24,7 +24,7 @@ def run(ships, weights):
 
 def main(argv=None):
     # the Spanish names are those of the previous versions
-    parser = argparse.ArgumentParser(prog="SPRAI", description="Seakeeping prediction with neural networks")
+    parser = argparse.ArgumentParser(prog="SPRAI", description="Seakeeping prediction with AI")
     parser.add_argument("--weights", "--pesos", help="folder with the .h5 files of the networks")
     parser.add_argument("--input", "--entrada", default="input.csv", help="ship file (input.csv)")
     parser.add_argument("--output", "--salida", default=".", help="folder where the results are saved")

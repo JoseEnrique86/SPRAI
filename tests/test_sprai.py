@@ -188,6 +188,37 @@ def test_training_range():
     assert [c[1] for c in cm.training_check({"L": 100, "B": 0}) if c[0] in ("L/B", "Cb")] == [None, None]
 
 
+def test_estimates_agree_with_the_assessment_ships():
+    import estimate
+    import fit_coefficients as fit
+    fits = fit.fits()
+    np.testing.assert_allclose(fits["CC"], [.668, .306], atol=1e-3)     # the constants of estimate.py
+    np.testing.assert_allclose(fits["Cm"], [.983, -2.018], atol=1e-3)
+    np.testing.assert_allclose(fits["Cf"], [.739, .314, -.0224], atol=1e-3)
+    for b, t, cb, cf, cmid, cc, zb, gmt, gml in fit.ASSESSMENT:          # ships that are not in the fits
+        v = {"L": 1, "B": b, "T": t, "Cb": cb, "ZG": 0}
+        e = estimate.fill({**v, "Cf": cf}, ["CC", "Zb", "GMT", "GML"])
+        assert abs(e["CC"] - cc) < .06 and abs(e["Zb"] / t - zb) < .03
+        assert abs(e["GMT"] - gmt) < .02 and abs(e["GML"] - gml) < .12 * gml
+        for name, value in estimate.fill(v, estimate.FORMULAS).items():
+            low, high = cm.LIMITS.get(name, (-np.inf, np.inf))
+            assert low <= value <= high
+    assert set(estimate.fill({"L": 1, "B": .2}, estimate.FORMULAS)) == {"Xb", "XG"}
+
+
+def test_empty_cells_of_the_ship_file(tmp_path):
+    path = str(tmp_path / "s.csv")
+    rows = [",".join(cm.COLUMNS), "175,25.4,9.5,0.572,,,,,,,0,0,,,0,180,1,-1,10,3,85,0,0"]
+    open(path, "w").write("\n".join(rows))
+    s = cm.read_inputs(path)
+    assert np.isfinite(s.table).all() and len(s.estimated[0]) == 8 and np.isnan(s.inputs()).sum() == 8
+    assert any("estimated data" in cm_text(w) for w in s.warnings())
+    open(path, "w").write("\n".join([rows[0], rows[1].replace("0.572", "")]))
+    with pytest.raises(cm.SpraiError, match="Cb"):       # it depends on the type of ship
+        cm.read_inputs(path)
+    assert any("not stable" in cm_text(w) for w in cm.Ships([ship(GMT=-1)]).warnings())
+
+
 def test_only_the_needed_networks_are_required(weights, tmp_path):
     import shutil
     for s in prd.default_networks():

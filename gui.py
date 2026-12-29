@@ -12,17 +12,20 @@ from PySide6 import QtWidgets as W
 
 import common as cm
 import drawing
+import estimate
 import logo
 import main as program
 import predict as prd
 import save as sv
 import seakeeping as sk
+import style
 from lang import LANGUAGES, language, message, set_language, tr
 
 # colour, line and marker of each heading: always the same, whatever headings are shown
 STYLES = [("#257de0", "-", "o"), ("#f47230", "--", "s"), ("#00b894", "-", "^"), ("#f2a600", "--", "D"),
           ("#ee7fac", "-", "v"), ("#008a17", "--", "P"), ("#6a4ce2", "-", "X")]
-INK, QUIET, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
+GRID, AXIS = "#e7ebef", "#c2ccd4"
+INK, QUIET = style.INK, style.QUIET
 
 FIELDS = {
     "L": "Length at the waterline [m]",
@@ -174,15 +177,117 @@ def _table(rows=0, columns=(), editable=False):
     return t
 
 
-def _button(text, action):
+def _button(text, action, name=""):
     b = W.QPushButton(text)
+    b.setObjectName(name)
+    b.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
     b.clicked.connect(lambda *_: action())
     return b
 
 
+def _label(text, name, wrap=False):
+    label = W.QLabel(text)
+    label.setObjectName(name)
+    label.setWordWrap(wrap)
+    return label
+
+
+class Card(W.QFrame):
+    """White box with a title."""
+
+    def __init__(self, title=""):
+        super().__init__()
+        self.setObjectName("card")
+        self.box = W.QVBoxLayout(self)
+        self.box.setContentsMargins(16, 12, 16, 14)
+        self.head = _label(title, "heading")
+        self.head.setVisible(bool(title))
+        self.box.addWidget(self.head)
+
+    def title(self):
+        return self.head.text()
+
+    def setTitle(self, text):
+        self.head.setText(text)
+        self.head.setVisible(True)
+
+
+class Pages(W.QWidget):
+    """Side bar with the pages of the program."""
+
+    def __init__(self, language_name, change_language):
+        super().__init__()
+        line = W.QHBoxLayout(self)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(0)
+        side = W.QFrame()
+        side.setObjectName("side")
+        side.setFixedWidth(184)
+        self.box = W.QVBoxLayout(side)
+        self.box.setContentsMargins(12, 18, 12, 14)
+        head, texts, picture = W.QHBoxLayout(), W.QVBoxLayout(), W.QLabel()
+        pixmap = QtGui.QPixmap.fromImage(logo.image(132))
+        pixmap.setDevicePixelRatio(3)
+        picture.setPixmap(pixmap)
+        head.addWidget(picture)
+        texts.setSpacing(0)
+        texts.addWidget(_label("SPRAI", "brand"))
+        texts.addWidget(_label(cm.VERSION, "version"))
+        head.addLayout(texts)
+        head.addStretch()
+        self.box.addLayout(head)
+        self.box.addSpacing(18)
+        self.group = W.QButtonGroup(self)
+        self.buttons, self.stack = [], W.QStackedWidget()
+        self.box.addStretch()
+        self.language = _button(language_name, change_language, "language")
+        self.box.addWidget(self.language)
+        line.addWidget(side)
+        line.addWidget(self.stack, 1)
+
+    def add(self, page, text):
+        k = len(self.buttons)
+        button = _button(text, lambda: self.setCurrentIndex(k), "nav")
+        button.setCheckable(True)
+        button.setChecked(k == 0)
+        self.group.addButton(button)
+        self.buttons.append(button)
+        self.box.insertWidget(self.box.count() - 2, button)
+        page.setObjectName("page")
+        self.stack.addWidget(page)
+
+    def setCurrentIndex(self, k):
+        self.buttons[k].setChecked(True)
+        self.stack.setCurrentIndex(k)
+
+    def currentIndex(self):
+        return self.stack.currentIndex()
+
+    def tabText(self, k):
+        return self.buttons[k].text()
+
+
+class Toolbar(NavigationToolbar2QT):
+    toolitems = [t for t in NavigationToolbar2QT.toolitems if t[0] in ("Home", "Pan", "Zoom", "Save")]
+
+
+def _page(title, subtitle):
+    """Empty page: (page, layout, line of the title, where the main buttons go)."""
+    page = W.QWidget()
+    box, line, texts = W.QVBoxLayout(page), W.QHBoxLayout(), W.QVBoxLayout()
+    box.setContentsMargins(20, 14, 20, 16)
+    box.setSpacing(12)
+    texts.setSpacing(1)
+    texts.addWidget(_label(title, "title"))
+    texts.addWidget(_label(subtitle, "subtitle"))
+    line.addLayout(texts, 1)
+    box.addLayout(line)
+    return page, box, line
+
+
 class RangeCheck(W.QWidget):
     """Parameters of a ship compared with the range of the ships used to train the networks."""
-    GOOD, BAD = "#0a7d43", "#c2410c"
+    GOOD, BAD = style.GOOD, style.BAD
 
     def __init__(self, columns=1):
         super().__init__()
@@ -210,44 +315,89 @@ class RangeCheck(W.QWidget):
 
 
 class ShipDialog(W.QDialog):
-    """Data of a new ship, checked before adding it."""
+    """Data of a ship, checked before using them. What is not known can be estimated."""
 
-    def __init__(self, parent, values, limits):
-        """values: texts by column name, taken from another ship."""
+    def __init__(self, parent, values, limits, estimated=(), new=True):
+        """values: texts by column name. estimated: names of the columns to estimate."""
         super().__init__(parent)
-        self.values, self.limits, self.edits = dict(values), limits, {}
-        self.setWindowTitle(tr("Add ship"))
-        box, top, form = W.QVBoxLayout(self), W.QHBoxLayout(), W.QGridLayout()
-        for k, name in enumerate(cm.HULL):
+        self.values, self.limits, self.edits, self.checks = dict(values), limits, {}, {}
+        self.text = tr("Add ship") if new else tr("Save changes")
+        self.setWindowTitle(tr("Add ship") if new else tr("Edit ship"))
+        box, top = W.QVBoxLayout(self), W.QHBoxLayout()
+        box.setContentsMargins(18, 16, 18, 16)
+        box.setSpacing(12)
+        data, form = Card(tr("Ship data")), W.QGridLayout()
+        form.setVerticalSpacing(5)
+        form.setHorizontalSpacing(10)
+        self.type = W.QComboBox()
+        self.type.addItem(tr("Choose a type to estimate Cb"))
+        self.type.addItems([f"{tr(name)}  (Cb = {cb:g})" for name, cb in estimate.SHIP_TYPES.items()])
+        self.type.activated.connect(self._use_type)
+        form.addWidget(W.QLabel(tr("Ship type")), 0, 0, 1, 2)
+        form.addWidget(self.type, 0, 2)
+        self.all = _button(tr("Estimate all"), self._estimate_all)
+        self.all.setToolTip(tr("Estimate everything that can be obtained from L, B, T, Cb and ZG"))
+        form.addWidget(self.all, 0, 3)
+        for k, name in enumerate(cm.HULL, 1):
             edit = self.edits[name] = W.QLineEdit(values[name])
-            edit.setFixedWidth(90)
+            edit.setFixedWidth(92)
             edit.textChanged.connect(self._check)
-            form.addWidget(W.QLabel(f"<b>{name}</b>"), k, 0)
+            form.addWidget(_label(name, "heading"), k, 0)
             form.addWidget(edit, k, 1)
             form.addWidget(W.QLabel(tr(FIELDS[name])), k, 2)
-        top.addLayout(form)
-        group, inner = W.QGroupBox(tr("Training range of the networks")), W.QVBoxLayout()
-        group.setLayout(inner)
+            if name in estimate.FORMULAS:
+                check = self.checks[name] = W.QCheckBox(tr("Estimate"))
+                check.setChecked(name in estimated)
+                check.setToolTip(estimate.FORMULAS[name][1])
+                check.toggled.connect(self._check)
+                form.addWidget(check, k, 3)
+        data.box.addLayout(form)
+        top.addWidget(data)
+        card = Card(tr("Training range of the networks"))
         self.range = RangeCheck()
-        inner.addWidget(self.range)
-        inner.addStretch()
-        top.addWidget(group, 1)
+        card.box.addWidget(self.range)
+        card.box.addSpacing(8)
+        card.box.addWidget(_label(tr("The estimates are for a preliminary stage. They come from regressions of the ships "
+                                     "used to train the networks and from formulas of naval architecture. Replace them "
+                                     "when you know the real data."), "quiet", wrap=True))
+        card.box.addStretch()
+        card.setFixedWidth(282)
+        top.addWidget(card)
         box.addLayout(top)
         self.state = W.QLabel()
         self.state.setWordWrap(True)
         self.state.setMinimumHeight(36)
-        box.addWidget(self.state)
         line = W.QHBoxLayout()
-        line.addStretch()
+        line.addWidget(self.state, 1)
         line.addWidget(_button(tr("Cancel"), self.reject))
-        self.add = _button("", self.accept)
+        self.add = _button("", self.accept, "primary")
         self.add.setDefault(True)
         line.addWidget(self.add)
         box.addLayout(line)
         self._check()
 
+    def _use_type(self, k):
+        if k > 0:
+            self.edits["Cb"].setText(f"{list(estimate.SHIP_TYPES.values())[k - 1]:g}")
+
+    def _estimate_all(self):
+        for check in self.checks.values():
+            check.setChecked(True)
+
+    def estimated(self):
+        return {name for name, check in self.checks.items() if check.isChecked()}
+
     def _check(self, *_):
+        names = self.estimated()
         self.values.update({name: edit.text().strip() for name, edit in self.edits.items()})
+        found = estimate.fill(_numbers(self.values), names)
+        for name in self.checks:
+            self.edits[name].setEnabled(name not in names)
+            if name in names:
+                self.values[name] = f"{found[name]:.4g}" if name in found else ""
+                self.edits[name].blockSignals(True)
+                self.edits[name].setText(self.values[name])
+                self.edits[name].blockSignals(False)
         numbers = _numbers(self.values)
         outside = self.range.show_ship(numbers, self.limits)
         try:
@@ -256,15 +406,17 @@ class ShipDialog(W.QDialog):
         except (KeyError, cm.SpraiError):
             valid = False
         if not valid:
-            text, colour = tr("A value is missing or is not valid."), RangeCheck.BAD
+            text, colour = tr("A value is missing or is not valid."), style.BAD
         elif outside:
             text, colour = tr("Outside the range used to train the networks: {names}. The prediction may not be reliable.",
-                              names=", ".join(outside)), RangeCheck.BAD
+                              names=", ".join(outside)), style.BAD
+        elif numbers["GMT"] <= 0:
+            text, colour = tr("GMT is not positive: the ship is not stable. Check ZG."), style.BAD
         else:
-            text, colour = tr("The ship is within the range used to train the networks."), RangeCheck.GOOD
+            text, colour = tr("The ship is within the range used to train the networks."), style.GOOD
         self.state.setText(text)
-        self.state.setStyleSheet(f"font-weight: bold; color: {colour}")
-        self.add.setText(tr("Add anyway") if valid and outside else tr("Add ship"))
+        self.state.setStyleSheet(f"font-weight: 600; color: {colour}")
+        self.add.setText(tr("Continue anyway") if valid and outside else self.text)
         self.add.setEnabled(valid)
 
 
@@ -278,7 +430,7 @@ class Banner(W.QFrame):
         box.addLayout(texts)
         for text, style in (
                 ("SPRAI", "font-size: 38px; font-weight: 800; letter-spacing: 6px; color: white"),
-                (tr("Ship seakeeping prediction with artificial neural networks"),
+                (tr("Seakeeping prediction with AI"),
                  "font-size: 17px; font-weight: 600; color: #8fe9f2"),
                 (tr("SPRAI predicts how a conventional monohull ship behaves in waves, with or without forward speed. "
                     "Neural networks trained with a boundary element code (BEM) give the hydrodynamic coefficients "
@@ -334,7 +486,8 @@ class Window(W.QMainWindow):
         self.settings = settings or QtCore.QSettings("SPRAI", "SPRAI")
         self.results = None
         self.limits = cm.LIMITS
-        self.resize(1180, 800)
+        style.apply(W.QApplication.instance())
+        self.resize(1280, 820)
         self.setWindowIcon(QtGui.QIcon(QtGui.QPixmap.fromImage(logo.image())))
         set_language(self.settings.value("language", "en"))
         self._build()
@@ -345,19 +498,18 @@ class Window(W.QMainWindow):
 
     def _build(self):
         """All the widgets, in the current language."""
-        self.setWindowTitle(f"SPRAI {cm.VERSION} · {tr('Seakeeping')}")
-        self.tabs = W.QTabWidget()
-        self.tabs.addTab(self._home_tab(), "1. " + tr("Home and Networks"))
-        self.tabs.addTab(self._ships_tab(), "2. " + tr("Ship and sea"))
-        self.tabs.addTab(self._results_tab(), "3. " + tr("Results"))
+        self.setWindowTitle(f"SPRAI {cm.VERSION} · {tr('Seakeeping prediction with AI')}")
         other = "es" if language() == "en" else "en"
-        self.language_button = _button(LANGUAGES[other], lambda: self.change_language(other))
-        self.tabs.setCornerWidget(self.language_button)
+        self.tabs = Pages(LANGUAGES[other], lambda: self.change_language(other))
+        self.language_button = self.tabs.language
+        self.tabs.add(self._home_tab(), tr("Home and Networks"))
+        self.tabs.add(self._ships_tab(), tr("Ship and sea"))
+        self.tabs.add(self._results_tab(), tr("Results"))
         self.setCentralWidget(self.tabs)
 
     def change_language(self, code):
         """Build the window again in other language, keeping the data and what is shown."""
-        rows = [list(self._values(n).values()) for n in range(self.ship_table.rowCount())]
+        rows = [self._inputs(n) for n in range(self.ship_table.rowCount())]
         events, same_sea = self.ship_events, self.same_sea.isChecked()
         row, column = self._row(), max(self.ship_table.currentColumn(), 0)
         folder, camera = self.folder.text(), (self.view.azimuth, self.view.elevation, self.view.zoom)
@@ -406,18 +558,20 @@ class Window(W.QMainWindow):
     def _home_tab(self):
         page, outer = W.QWidget(), W.QVBoxLayout()
         page.setLayout(outer)
+        outer.setContentsMargins(20, 18, 20, 16)
+        outer.setSpacing(12)
         outer.addWidget(Banner())
-        group, box = W.QGroupBox(tr("Networks")), W.QVBoxLayout()
-        group.setLayout(box)
-        outer.addWidget(group, 1)
-        box.addWidget(W.QLabel(tr("Folder with the weights of the networks (.h5). To improve the prediction, "
-                                  "replace the files or choose another folder.")))
+        card = Card(tr("Networks"))
+        box = card.box
+        outer.addWidget(card, 1)
+        box.addWidget(_label(tr("Folder with the weights of the networks (.h5). To improve the prediction, "
+                                "replace the files or choose another folder."), "subtitle"))
         line = W.QHBoxLayout()
         self.folder = W.QLineEdit()
         self.folder.setPlaceholderText(tr("Local or network path"))
         self.folder.returnPressed.connect(lambda: self.set_folder(self.folder.text()))
         line.addWidget(self.folder)
-        line.addWidget(_button(tr("Choose folder…"), self.choose_folder))
+        line.addWidget(_button(tr("Choose folder…"), self.choose_folder, "primary"))
         line.addWidget(_button(tr("Check"), lambda: self.set_folder(self.folder.text())))
         line.addWidget(_button(tr("Create redes.json"), self.create_config))
         box.addLayout(line)
@@ -425,6 +579,9 @@ class Window(W.QMainWindow):
         box.addWidget(self.net_state)
         self.net_table = _table(0, [tr("Use"), tr("File"), tr("State"), tr("Detail")])
         self.net_table.horizontalHeader().setStretchLastSection(True)
+        self.net_table.horizontalHeader().setDefaultAlignment(QtCore.Qt.AlignmentFlag.AlignLeft)
+        self.net_table.verticalHeader().hide()
+        self.net_table.setShowGrid(False)
         box.addWidget(self.net_table)
         return page
 
@@ -473,9 +630,12 @@ class Window(W.QMainWindow):
     # The table keeps one row per ship with every column of the input file. The columns of the sea
     # and the calculation point are hidden, and edited in the panel for the selected ship.
     def _ships_tab(self):
-        page, box = W.QWidget(), W.QVBoxLayout()
-        page.setLayout(box)
+        page, box, head = _page(tr("Ship and sea"), tr("Define the ships, the sea and the points to study."))
+        compute = _button(tr("Compute"), self.compute, "primary")
+        compute.setDefault(True)
+        head.addWidget(compute)
         top = W.QHBoxLayout()
+        top.setSpacing(12)
         top.addWidget(self._parameters_panel())
         self.sketch = Figure(facecolor="white", dpi=100)
         self.sketch_canvas = FigureCanvasQTAgg(self.sketch)
@@ -483,60 +643,64 @@ class Window(W.QMainWindow):
         for event in ("button_press_event", "button_release_event", "motion_notify_event", "scroll_event",
                       "resize_event"):
             self.sketch_canvas.mpl_connect(event, self._turn)
-        frame, inner = W.QGroupBox(), W.QVBoxLayout()
-        frame.setLayout(inner)
-        inner.addWidget(self.sketch_canvas, 1)
-        note = W.QLabel(tr("Drag to turn, wheel to zoom, double click to reset. Hull generated from the "
-                           "coefficients; it is not the real one."))
-        note.setStyleSheet(f"color: {QUIET}")
-        inner.addWidget(note)
-        self.sketch_box = frame
-        top.addWidget(frame, 1)
+        self.sketch_box = Card()
+        self.sketch_box.box.addWidget(self.sketch_canvas, 1)
+        self.sketch_box.box.addWidget(_label(tr("Drag to turn, wheel to zoom, double click to reset. Hull generated from "
+                                                "the coefficients; it is not the real one."), "quiet", wrap=True))
+        top.addWidget(self.sketch_box, 1)
         box.addLayout(top, 1)
 
-        line = W.QHBoxLayout()
-        for text, action in ((tr("Add ship…"), self.add_ship), (tr("Remove ship"), self.remove_ship),
-                             (tr("Import CSV…"), self.import_ships), (tr("Save CSV…"), self.export_ships)):
+        card, line = Card(), W.QHBoxLayout()
+        for text, action in ((tr("Add ship…"), self.add_ship), (tr("Edit ship…"), self.edit_ship),
+                             (tr("Remove ship"), self.remove_ship), (tr("Import CSV…"), self.import_ships),
+                             (tr("Save CSV…"), self.export_ships)):
             line.addWidget(_button(text, action))
         self.range_state = W.QLabel()
-        line.addSpacing(12)
+        line.addSpacing(8)
         line.addWidget(self.range_state, 1)
-        box.addLayout(line)
-
+        card.box.addLayout(line)
         table = self.ship_table = _table(0, [c + _column_unit(c) for c in cm.COLUMNS], editable=True)
         for i, name in enumerate(cm.COLUMNS):
-            table.horizontalHeaderItem(i).setToolTip(tr(FIELDS[name]))
+            tip = tr(FIELDS[name])
+            if name in estimate.FORMULAS:
+                tip += "\n" + tr("Leave it empty to estimate it:") + " " + estimate.FORMULAS[name][1]
+            table.horizontalHeaderItem(i).setToolTip(tip)
             table.setColumnHidden(i, name not in cm.HULL)
         table.horizontalHeader().setSectionResizeMode(W.QHeaderView.ResizeMode.Stretch)
-        table.horizontalHeader().setMinimumSectionSize(48)
-        table.setFixedHeight(166)
+        table.horizontalHeader().setMinimumSectionSize(44)
+        table.setFixedHeight(134)
         table.itemChanged.connect(self._ship_changed)
         table.currentCellChanged.connect(self._cell_selected)
-        box.addWidget(table)
-
-        line = W.QHBoxLayout()
-        line.addStretch()
-        compute = _button(tr("Compute"), self.compute)
-        compute.setDefault(True)
-        compute.setMinimumSize(160, 34)
-        line.addWidget(compute)
-        box.addLayout(line)
+        card.box.addWidget(table)
+        card.box.addWidget(_label(tr("Values in blue italics are estimated. Empty a cell to estimate it, or write the real "
+                                     "value when you know it."), "quiet"))
+        box.addWidget(card)
         return page
 
     def _parameters_panel(self):
-        panel, box = W.QGroupBox(tr("Calculation parameters")), W.QVBoxLayout()
-        panel.setLayout(box)
-        panel.setFixedWidth(400)
+        panel, area, inside = Card(), W.QScrollArea(), W.QWidget()
+        inside.setObjectName("clear")
+        box = W.QVBoxLayout(inside)
+        box.setContentsMargins(0, 0, 6, 0)
+        box.setSpacing(7)
+        area.setWidget(inside)
+        area.setWidgetResizable(True)
+        area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.viewport().setAutoFillBackground(False)
+        panel.box.addWidget(area)
+        panel.setFixedWidth(392)
         self.fields = {}                                  # column of the ship table -> editor
 
         def heading(text):
-            label = W.QLabel(text)
-            label.setStyleSheet("font-weight: bold")
+            label = _label(text, "heading")
+            if box.count():
+                box.addSpacing(5)
             box.addWidget(label)
             return label
 
         def editor(tip):
             edit = W.QLineEdit()
+            edit.setMinimumWidth(40)
             edit.setToolTip(tip)
             return edit
 
@@ -544,6 +708,8 @@ class Window(W.QMainWindow):
             for k, (name, label) in enumerate(names.items()):
                 if name == "Mod":
                     edit = W.QComboBox()
+                    edit.setMinimumWidth(40)
+                    edit.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Fixed)
                     edit.addItems(list(cm.SPECTRA.values()))
                     edit.activated.connect(lambda i: self._set_parameter("Mod", str(i + 1)))
                 else:
@@ -555,6 +721,8 @@ class Window(W.QMainWindow):
 
         heading(tr("Sea"))
         grid = W.QGridLayout()
+        grid.setColumnStretch(1, 3)
+        grid.setColumnStretch(3, 2)
         fill(grid, {"Mod": tr("Spectrum"), "Dir": tr("Direction [°]"), "Hs": "Hs [m]", "Tp": "Tp [s]"})
         box.addLayout(grid)
         self.same_sea = W.QCheckBox(tr("The same sea for all the ships"))
@@ -588,7 +756,8 @@ class Window(W.QMainWindow):
                 edit.textEdited.connect(lambda _, c=check: (c.setChecked(True), self._store_events()))
                 grid.addWidget(edit, i, j)
             self.event_editors[kind] = (check, edits)
-        grid.setColumnStretch(0, 1)
+        for j in (1, 2, 3):
+            grid.setColumnStretch(j, 1)
         box.addLayout(grid)
 
         self.range_title = heading("")
@@ -612,10 +781,16 @@ class Window(W.QMainWindow):
                     notes.setdefault(column, []).append(
                         tr("{name} = {value:.3g}, training range {low:g} to {high:g}", name=name, value=value, low=low, high=high))
             for i, column in enumerate(cm.HULL):
-                item = table.item(n, i)
+                item, guess = table.item(n, i), n < len(self.estimated) and column in self.estimated[n]
                 if item:
-                    item.setBackground(QtGui.QColor("#ffe0cc") if column in notes else QtGui.QBrush())
-                    item.setForeground(QtGui.QColor("#7a2a08") if column in notes else QtGui.QBrush())
+                    if guess:
+                        notes.setdefault(column, []).append(tr("Estimated:") + " " + estimate.FORMULAS[column][1])
+                    font = item.font()
+                    font.setItalic(guess)
+                    item.setFont(font)
+                    wrong = any(column in r[0].split("/") for r in bad)
+                    item.setBackground(QtGui.QColor("#ffe9d1") if wrong else QtGui.QBrush())
+                    item.setForeground(QtGui.QColor("#8a3208" if wrong else style.TEAL if guess else INK))
                     item.setToolTip("\n".join(notes.get(column, [])))
         table.blockSignals(False)
         if table.rowCount():
@@ -657,6 +832,18 @@ class Window(W.QMainWindow):
         items = [self.ship_table.item(n, i) for i in range(len(cm.COLUMNS))]
         return {c: i.text().strip() if i else "" for c, i in zip(cm.COLUMNS, items)}
 
+    def _inputs(self, n):
+        """Texts of a ship, without those that are estimated."""
+        return ["" if c in self.estimated[n] else text for c, text in self._values(n).items()]
+
+    def _estimate(self, n):
+        """Write the estimated values of a ship again."""
+        found = estimate.fill(_numbers(self._values(n)), self.estimated[n])
+        self.ship_table.blockSignals(True)
+        for name in self.estimated[n]:
+            self.ship_table.item(n, cm.COLUMNS.index(name)).setText(f"{found[name]:.4g}" if name in found else "")
+        self.ship_table.blockSignals(False)
+
     def _cell_selected(self, row, column, old_row=-1, *_):
         if row < 0 or row >= len(self.ship_events):
             return
@@ -666,7 +853,11 @@ class Window(W.QMainWindow):
 
     def _ship_changed(self, item):
         if item.row() == self._row() and item.row() < len(self.ship_events) and item.column() < len(cm.HULL):
-            self._sketch(cm.COLUMNS[item.column()])
+            name = cm.COLUMNS[item.column()]
+            if name in estimate.FORMULAS:                 # an empty cell is estimated
+                (self.estimated[item.row()].discard if item.text().strip() else self.estimated[item.row()].add)(name)
+            self._estimate(item.row())
+            self._sketch(name)
             self._check_ranges()
 
     def _show_ship(self, n):
@@ -723,7 +914,7 @@ class Window(W.QMainWindow):
         self.sketch_canvas.draw_idle()
 
     def set_ships(self, table, events=()):
-        self.ship_events = []
+        self.ship_events, self.estimated = [], []
         self.ship_table.setRowCount(0)
         for row in table:
             self._append(row)
@@ -743,28 +934,52 @@ class Window(W.QMainWindow):
         n = self.ship_table.rowCount()
         self.ship_table.insertRow(n)
         self.ship_table.setVerticalHeaderItem(n, W.QTableWidgetItem(tr("Ship {n}", n=n + 1)))
+        self.ship_table.blockSignals(True)
         for i, v in enumerate(row):
-            self.ship_table.setItem(n, i, W.QTableWidgetItem(v if isinstance(v, str) else f"{v:.10g}"))
+            text = v if isinstance(v, str) else "" if np.isnan(v) else f"{v:.10g}"
+            self.ship_table.setItem(n, i, W.QTableWidgetItem(text))
+        self.ship_table.blockSignals(False)
+        self.estimated.append({c for c, text in self._values(n).items() if not text and c in estimate.FORMULAS})
+        self._estimate(n)
         self.ship_events.append(events or self._usual_events(self._values(n)))
 
-    def add_ship(self):
-        """Ask for the data of a new ship, starting from the current one, and check them before adding it."""
+    def _ask_ship(self, new):
+        """Data of a ship, starting from the current one: its texts, with "" in what is estimated, or None."""
         n = self._row()
         old = self._values(n)
-        dialog = ShipDialog(self, old, self.limits)
+        dialog = ShipDialog(self, old, self.limits, self.estimated[n], new)
         if not dialog.exec():
-            return
-        new = dialog.values
+            return None
+        values = dialog.values
         if old["Xp"] == old["XG"]:                        # the calculation point stays at the centre of gravity
-            new["Xp"] = new["XG"]
-        same = all(new[c] == old[c] for c in ("L", "T"))
-        self._append(list(new.values()), dict(self.ship_events[n]) if same else None)
-        self._select(self.ship_table.rowCount() - 1)
+            values["Xp"] = values["XG"]
+        same = all(values[c] == old[c] for c in ("L", "T"))
+        return ["" if c in dialog.estimated() else text for c, text in values.items()], same
+
+    def add_ship(self):
+        """Ask for the data of a new ship, and check them before adding it."""
+        n, answer = self._row(), self._ask_ship(True)
+        if answer:
+            self._append(answer[0], dict(self.ship_events[n]) if answer[1] else None)
+            self._select(self.ship_table.rowCount() - 1)
+
+    def edit_ship(self):
+        n, answer = self._row(), self._ask_ship(False)
+        if answer:
+            self.ship_table.blockSignals(True)
+            for i, text in enumerate(answer[0]):
+                self.ship_table.item(n, i).setText(text)
+            self.ship_table.blockSignals(False)
+            self.estimated[n] = {c for c, text in zip(cm.COLUMNS, answer[0]) if not text and c in estimate.FORMULAS}
+            self._estimate(n)
+            if not answer[1]:
+                self.ship_events[n] = self._usual_events(self._values(n))
+            self._select(n)
 
     def remove_ship(self):
         if self.ship_table.rowCount() > 1:
             n = self._row()
-            del self.ship_events[n]
+            del self.ship_events[n], self.estimated[n]
             self.ship_table.removeRow(n)
             for i in range(self.ship_table.rowCount()):
                 self.ship_table.setVerticalHeaderItem(i, W.QTableWidgetItem(tr("Ship {n}", n=i + 1)))
@@ -774,9 +989,9 @@ class Window(W.QMainWindow):
         table = []
         for n in range(self.ship_table.rowCount()):
             row = []
-            for name, text in self._values(n).items():
+            for name, text in zip(cm.COLUMNS, self._inputs(n)):
                 try:
-                    row.append(_number(text))
+                    row.append(np.nan if name in self.estimated[n] else _number(text))
                 except ValueError:
                     raise cm.SpraiError(tr("Ship {n}: {name} is not a number.", n=n + 1, name=name)) from None
             table.append(row)
@@ -799,7 +1014,7 @@ class Window(W.QMainWindow):
         path = W.QFileDialog.getOpenFileName(self, tr("Ship file"), "", "CSV (*.csv)")[0]
         ships = self.attempt(cm.read_inputs, path) if path else None
         if ships:
-            self.set_ships(ships.table)
+            self.set_ships(ships.inputs())
 
     def export_ships(self):
         ships = self.attempt(self.ships)
@@ -810,7 +1025,8 @@ class Window(W.QMainWindow):
     @staticmethod
     def _write_ships(path, ships):
         with open(path, "w", newline="", encoding="utf-8") as f:
-            csv.writer(f).writerows([cm.COLUMNS] + [[f"{v:.10g}" for v in row] for row in ships.table])
+            csv.writer(f).writerows([cm.COLUMNS] + [["" if np.isnan(v) else f"{v:.10g}" for v in row]
+                                                    for row in ships.inputs()])
 
     def compute(self):
         if not self.folder.text():
@@ -829,14 +1045,20 @@ class Window(W.QMainWindow):
 
     ## 3. results --------------------------------------------------------------------------------
     def _results_tab(self):
-        page, box = W.QWidget(), W.QHBoxLayout()
-        page.setLayout(box)
-        left = W.QVBoxLayout()
+        page, outer, head = _page(tr("Results"), tr("Motions, hydrodynamic coefficients and behaviour at sea."))
+        head.addWidget(_button(tr("Open saved case…"), self.open_case))
+        head.addWidget(_button(tr("Save results…"), self.save, "primary"))
+        box = W.QHBoxLayout()
+        box.setSpacing(12)
+        outer.addLayout(box, 1)
+        side = Card()
+        left = side.box
         self.ship, self.kind, self.part = W.QComboBox(), W.QComboBox(), W.QComboBox()
         for label, combo in ((tr("Ship"), self.ship), (tr("Quantity"), self.kind), (tr("Components"), self.part)):
-            left.addWidget(W.QLabel(label))
+            left.addWidget(_label(label, "heading"))
             left.addWidget(combo)
-        left.addWidget(W.QLabel(tr("Headings (180° = head seas)")))
+            left.addSpacing(5)
+        left.addWidget(_label(tr("Headings (180° = head seas)"), "heading"))
         self.headings = []
         for a, (colour, dash, marker) in zip(cm.ANGLES, STYLES):
             check = W.QCheckBox(f"{a}°")
@@ -850,30 +1072,30 @@ class Window(W.QMainWindow):
         self.as_table.toggled.connect(self.draw)
         left.addSpacing(10)
         left.addWidget(self.as_table)
-        hint = W.QLabel(tr("Double click on a plot to enlarge it or to return to the six."))
-        hint.setWordWrap(True)
-        left.addWidget(hint)
+        left.addWidget(_label(tr("Double click on a plot to enlarge it or to return to the six."), "quiet", wrap=True))
         left.addStretch()
-        left.addWidget(_button(tr("Save results…"), self.save))
-        left.addWidget(_button(tr("Open saved case…"), self.open_case))
-        side = W.QWidget()
-        side.setLayout(left)
-        side.setFixedWidth(230)
+        side.setFixedWidth(250)
         box.addWidget(side)
 
-        right = W.QVBoxLayout()
+        card = Card()
+        right = card.box
         self.notice = W.QLabel(tr("There are no results yet. Compute a case or open a saved one."))
         self.notice.setWordWrap(True)
         self.notice.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         area = W.QScrollArea()
         area.setWidget(self.notice)
         area.setWidgetResizable(True)
-        area.setMaximumHeight(52)
-        right.addWidget(area)
+        area.setMaximumHeight(44)
+        self.notice.setObjectName("quiet")
+        area.viewport().setAutoFillBackground(False)
+        self.notice.setAutoFillBackground(False)
         self.views = W.QTabBar()
+        self.views.setDrawBase(False)
+        self.views.setExpanding(False)
         for name in [*VIEWS, "Seakeeping data"]:
             self.views.addTab(tr(name))
         right.addWidget(self.views)
+        right.addWidget(area)
         self.figure = Figure(facecolor="white", dpi=100, layout="constrained")
         self.canvas = FigureCanvasQTAgg(self.figure)
         self.canvas.mpl_connect("motion_notify_event", self._hover)
@@ -882,14 +1104,14 @@ class Window(W.QMainWindow):
         plot.setLayout(inner)
         inner.setContentsMargins(0, 0, 0, 0)
         inner.addWidget(self.canvas, 1)
-        inner.addWidget(NavigationToolbar2QT(self.canvas, plot))
+        inner.addWidget(Toolbar(self.canvas, plot, coordinates=False))
         self.data_table = _table()
         self.sum_table = _summary_table()
         self.stack = W.QStackedWidget()
         for widget in (plot, self.data_table, self.sum_table):
             self.stack.addWidget(widget)
         right.addWidget(self.stack, 1)
-        box.addLayout(right, 1)
+        box.addWidget(card, 1)
 
         self.views.currentChanged.connect(self._fill_kinds)
         self.kind.currentIndexChanged.connect(self.draw)
@@ -929,7 +1151,7 @@ class Window(W.QMainWindow):
         self.results = r
         self.ship.blockSignals(True)
         self.ship.clear()
-        self.ship.addItems([tr('Ship {n}', n=i + 1) + f"  (L = {L:g} m, Fn = {fn:g})"
+        self.ship.addItems([tr('Ship {n}', n=i + 1) + f" (L = {L:g} m, Fn = {fn:g})"
                             for i, (L, fn) in enumerate(zip(r.ships.L, r.ships.Fn))])
         self.ship.setCurrentIndex(ship)
         self.ship.blockSignals(False)
@@ -1003,8 +1225,8 @@ class Window(W.QMainWindow):
         if best is None or best[0] > 15:
             return W.QToolTip.hideText()
         x, y = (v[best[2]] for v in best[1].get_data())
-        W.QToolTip.showText(QtGui.QCursor.pos(), f"{tr('Heading')} {best[1].get_label()}\n{x:.4g} "
-                                                  "rad/s\n{y:.4g}", self.canvas)
+        W.QToolTip.showText(QtGui.QCursor.pos(), f"{tr('Heading')} {best[1].get_label()}\n{x:.4g} rad/s\n{y:.4g}",
+                            self.canvas)
 
     def _fill_data(self, w, curves):
         t = self.data_table
@@ -1060,7 +1282,7 @@ class Window(W.QMainWindow):
                                              tr("SPRAI case") + " (*.npz)")[0]
         r = self.attempt(sv.load_case, path) if path else None
         if r is not None:
-            self.set_ships(r.ships.table, r.events)
+            self.set_ships(r.ships.inputs(), r.events)
             self.show_results(r)
 
 

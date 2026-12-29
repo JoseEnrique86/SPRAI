@@ -151,7 +151,7 @@ def test_ships_are_checked_before_adding_them(window, weights, monkeypatch, tmp_
         dialog.edits["B"].setText("50")
         assert dialog.add.isEnabled() and dialog.add.text() == "Add ship"
         dialog.edits["T"].setText("9")
-        assert dialog.add.text() == "Add anyway" and "B/T" in dialog.state.text()
+        assert dialog.add.text() == "Continue anyway" and "B/T" in dialog.state.text()
         dialog.edits["XG"].setText("80")
         return answer
     monkeypatch.setattr(gui.ShipDialog, "exec", fill)
@@ -178,6 +178,56 @@ def test_ships_are_checked_before_adding_them(window, weights, monkeypatch, tmp_
     assert w.range_state.text().startswith("✓") and not w.ship_table.item(1, column("B")).toolTip()
     w.ship_table.item(1, column("Cb")).setText("0,95")
     assert w.range_state.text().endswith("ship 2") and "✗ Cb" in w.range.labels["Cb"].text()
+
+
+def test_unknown_data_are_estimated(window, weights, monkeypatch, tmp_path):  # noqa: F811
+    w, column = window, cm.COLUMNS.index
+
+    def cell(n, name):
+        return w.ship_table.item(n, column(name))
+    cell(0, "CC").setText("")                            # an empty cell is estimated
+    assert w.estimated == [{"CC"}] and float(cell(0, "CC").text()) == pytest.approx(.668 + .306 * .572 / .711, abs=1e-3)
+    assert cell(0, "CC").font().italic() and "0.306" in cell(0, "CC").toolTip()
+    cell(0, "Cf").setText("0.8")                         # and it follows the others
+    assert float(cell(0, "CC").text()) == pytest.approx(.668 + .306 * .572 / .8, abs=1e-3)
+
+    def fill(dialog):
+        assert dialog.checks["CC"].isChecked() and not dialog.edits["CC"].isEnabled()
+        dialog.type.setCurrentIndex(1)
+        dialog._use_type(1)
+        for name, text in (("L", "200"), ("B", "32"), ("T", "12"), ("GMT", "")):
+            dialog.edits[name].setText(text)
+        assert not dialog.add.isEnabled()                # GMT is missing
+        dialog._estimate_all()
+        assert dialog.add.isEnabled() and dialog.edits["Cb"].text() == "0.76"
+        dialog.checks["Xb"].setChecked(False)
+        dialog.edits["Xb"].setText("101")
+        assert dialog.edits["XG"].text() == "101"
+        return 1
+    monkeypatch.setattr(gui.ShipDialog, "exec", fill)
+    w.add_ship()
+    assert w.estimated[1] == set(gui.estimate.FORMULAS) - {"Xb"}
+    ships = w.ships()
+    assert ships.XG[1] == 101 and ships.Cm[1] > .9 and ships.estimated[0] == ["CC"]
+    w._write_ships(str(tmp_path / "s.csv"), ships)       # they are still estimated in the file and in the case
+    w.set_ships(cm.read_inputs(str(tmp_path / "s.csv")).inputs())
+    assert w.estimated == [{"CC"}, set(gui.estimate.FORMULAS) - {"Xb"}]
+    w.set_folder(weights)
+    w.compute()
+    assert not w.errors and "Ship 1: estimated data, not given: CC = 0.8868" in w.notice.text()
+    sv.save_case(w.results, str(tmp_path / "case.npz"))
+    assert sv.load_case(str(tmp_path / "case.npz")).ships.estimated == ships.estimated
+    w.change_language("es")
+    assert w.estimated[0] == {"CC"} and w.windowTitle().endswith("con IA")
+    w.change_language("en")
+    w.ship_table.setCurrentCell(0, 0)
+    cell(0, "CC").setText("0.9")
+    assert w.estimated[0] == set() and not cell(0, "CC").font().italic()
+    monkeypatch.setattr(gui.ShipDialog, "exec", lambda d: d.edits["B"].setText("30") or 1)
+    w.edit_ship()
+    assert w.ships().B.tolist() == [30, 32]
+    w.remove_ship()
+    assert len(w.estimated) == 1 and w.ships().B.tolist() == [32]
 
 
 def test_drawing_follows_the_ship(window):
@@ -230,7 +280,7 @@ def test_hull_has_the_given_coefficients(size):
 
 def test_language(window, weights):  # noqa: F811
     w = window
-    assert w.tabs.tabText(1) == "2. Ship and sea" and w.language_button.text() == "Español"
+    assert w.tabs.tabText(1) == "Ship and sea" and w.language_button.text() == "Español"
     w.set_folder(weights)
     w.set_ships(cm.read_inputs(os.path.join(ROOT, "input_example.csv")).table)
     w.ship_table.setCurrentCell(1, 3)
@@ -245,7 +295,7 @@ def test_language(window, weights):  # noqa: F811
     before, table = w.results, w.ships().table
     try:
         w.language_button.click()
-        assert w.tabs.tabText(0) == "1. Inicio y Redes" and w.tabs.tabText(1) == "2. Buque y mar" and w.language_button.text() == "English"
+        assert w.tabs.tabText(0) == "Inicio y Redes" and w.tabs.tabText(1) == "Buque y mar" and w.language_button.text() == "English"
         assert "Buque 2" in w.notice.text() and "18 de 18" in w.net_state.text()
         assert "Amortiguamiento" in w.figure.get_suptitle() and "Filas 5 y 6" in w.part.currentText()
         # nothing is lost
@@ -253,10 +303,10 @@ def test_language(window, weights):  # noqa: F811
         np.testing.assert_array_equal(w.ships().table, table)
         assert (w.tabs.currentIndex(), w.views.currentIndex(), w.ship_table.currentRow()) == (2, 3, 1)
         assert not w.headings[0].isChecked() and w.headings[1].isChecked()
-        assert gui.Window(w.settings).tabs.tabText(2) == "3. Resultados"      # it is remembered
+        assert gui.Window(w.settings).tabs.tabText(2) == "Resultados"      # it is remembered
     finally:
         w.language_button.click()
-    assert w.tabs.tabText(2) == "3. Results" and not w.errors
+    assert w.tabs.tabText(2) == "Results" and not w.errors
 
 
 def test_format_dialog(window):

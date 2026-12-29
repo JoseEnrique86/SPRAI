@@ -6,12 +6,13 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+import estimate
 from lang import tr
 
 ################################################################################################
 #                                     CONSTANTS                                                #
 ################################################################################################
-VERSION = "2.5.0"
+VERSION = "3.0.0"
 
 RHO = 1025.0    # fluid density [kg/m3]
 GRAV = 9.8065   # gravity acceleration [m/s2]
@@ -94,17 +95,26 @@ def training_check(ship, limits=None):
 #                                     SHIP INPUTS                                              #
 ################################################################################################
 class Ships:
-    """Ship inputs, one row per ship. Every column of COLUMNS is an attribute."""
+    """Ship inputs, one row per ship. Every column of COLUMNS is an attribute.
+
+    The columns of estimate.FORMULAS can be missing (nan): they are estimated from the others.
+    estimated: names of the columns estimated, by ship.
+    """
 
     def __init__(self, table):
-        table = np.atleast_2d(np.asarray(table, dtype=float))
+        table = np.atleast_2d(np.array(table, dtype=float))
         if table.size == 0:
             raise SpraiError(tr("There are no ships to compute."))
         if table.shape[1] != len(COLUMNS):
             raise SpraiError(tr("{n} columns were expected and there are {m}. The order is: {names}",
                                 n=len(COLUMNS), m=table.shape[1],
                                 names=", ".join(COLUMNS)))
-        self.table = table
+        self.table, self.estimated = table, []
+        for row in table:
+            names = [c for c, v in zip(COLUMNS, row) if c in estimate.FORMULAS and np.isnan(v)]
+            self.estimated.append(names)
+            for name, value in estimate.fill(dict(zip(COLUMNS, row)), names).items():
+                row[COLUMNS.index(name)] = value
         for i, name in enumerate(COLUMNS):
             setattr(self, name, table[:, i])
         self._check()
@@ -116,6 +126,13 @@ class Ships:
 
     def __len__(self):
         return len(self.table)
+
+    def inputs(self):
+        """The table as it was given, with nan in what was estimated."""
+        out = self.table.copy()
+        for row, names in zip(out, self.estimated):
+            row[[COLUMNS.index(c) for c in names]] = np.nan
+        return out
 
     def _check(self):
         for i, row in enumerate(self.table):
@@ -135,6 +152,12 @@ class Ships:
         """Ship parameters outside the training range, as a list of messages [text, values]."""
         out = []
         for i, row in enumerate(self.table):
+            if self.estimated[i]:
+                out.append(["Ship {n}: estimated data, not given: {names}.", dict(n=i + 1, names=", ".join(
+                    f"{c} = {row[COLUMNS.index(c)]:.4g}" for c in self.estimated[i]))])
+            if self.GMT[i] <= 0:
+                out.append(["Ship {n}: GMT is not positive ({value:.3g} m). The ship is not stable and its roll has no "
+                            "meaning. Check ZG.", dict(n=i + 1, value=float(self.GMT[i]))])
             for name, value, low, high, inside in training_check(dict(zip(COLUMNS, row)), limits):
                 if inside is False and not (name == "Xb/L" and value < 0):
                     out.append(["Ship {n}: {name} = {value:.3g} is outside the training range ({low:g} to {high:g}).",
@@ -146,7 +169,10 @@ class Ships:
 
 
 def read_inputs(path):
-    """Read the ship file. Accepts comma, or semicolon with decimal comma (Spanish Excel)."""
+    """Read the ship file. Accepts comma, or semicolon with decimal comma (Spanish Excel).
+
+    An empty cell is a missing value: it is estimated if there is a formula for it.
+    """
     if not os.path.isfile(path):
         raise SpraiError(tr("The ship file does not exist: {path}", path=path))
     with open(path, newline="", encoding="utf-8-sig") as f:
@@ -165,7 +191,7 @@ def read_inputs(path):
             raise SpraiError(tr("Ship {n}: {m} columns were expected and there are {k}.",
                                 n=n + 1, m=len(COLUMNS), k=len(row)))
         try:
-            values = [float(c.replace(",", ".") if delimiter == ";" else c) for c in row]
+            values = [float(c.replace(",", ".") if delimiter == ";" else c) if c.strip() else np.nan for c in row]
         except ValueError as e:
             raise SpraiError(tr("Ship {n}: there is a value that is not a number ({error}).",
                                 n=n + 1, error=e)) from None
