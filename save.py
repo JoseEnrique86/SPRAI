@@ -1,4 +1,4 @@
-"""Saving of the results: CSV files for the user and one file to reopen the case."""
+"""Saving of the results: CSV, WAMIT and HydroStar files, and one file to reopen the case."""
 import dataclasses
 import datetime
 import json
@@ -28,20 +28,20 @@ def _by_heading(w, values):
     return np.column_stack([w, values.T])
 
 
-def save_all(r, parent, name=None):
-    """Save the results in a new folder inside parent. Nothing is ever removed."""
-    base = name or "SPRAI_" + datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    folder, n = os.path.join(parent, base), 1
-    while os.path.exists(folder):
-        n += 1
-        folder = os.path.join(parent, f"{base}_{n}")
-    os.makedirs(folder)
-
+def at_origin(r):
+    """A, D, K and RAOs at the origin (midship, centreline, waterline), the point of the loads."""
     p = sk.points(r.ships)
-    # matrices are given at the origin (midship, waterline), the same point as the wave loads
-    A = sk.translate_matrix(p["cb"][:, None, None], p["origin"][:, None, None], r.A)
-    D = sk.translate_matrix(p["cb"][:, None, None], p["origin"][:, None, None], r.D)
-    K = sk.translate_matrix(p["cg"], p["origin"], r.K)
+    cb, origin = p["cb"][:, None, None], p["origin"][:, None, None]
+    return (sk.translate_matrix(cb, origin, r.A), sk.translate_matrix(cb, origin, r.D),
+            sk.translate_matrix(p["cg"], p["origin"], r.K),
+            sk.translate_raos(p["p"][:, None, None], origin, r.rao))
+
+
+################################################################################################
+#                                         CSV                                                  #
+################################################################################################
+def save_csv(r, folder):
+    A, D, K, _ = at_origin(r)
     header = "Freq[rad/s];" + _HEADINGS
 
     def path(*parts):
@@ -82,7 +82,182 @@ def save_all(r, parent, name=None):
                    ("Motion Sickness Incidence (MSI)", _HEADINGS, r.msi[s]),
                    ("Fraction of wave energy considered", _HEADINGS, r.energy[s])]
         _write(path("Seakeeping magnitudes", f"Movements_ship_{s}.csv"), blocks)
+        blocks = []
+        for e in (e for e in r.events if e["ship"] == s):
+            name = f"{e['kind']} (x = {e['x']:g} m, height = {e['height']:g} m, velocity = {e['velocity']:g} m/s)"
+            blocks += [(f"Probability {name}", _HEADINGS, e["probability"]),
+                       (f"Events per hour {name}", _HEADINGS, e["per_hour"])]
+        if blocks:
+            _write(path("Seakeeping magnitudes", f"Events_ship_{s}.csv"), blocks)
 
+
+################################################################################################
+#                                        WAMIT                                                 #
+################################################################################################
+def _phase(z):
+    """Phase in degrees; zero for a null load or motion."""
+    return float(np.degrees(np.angle(z))) if abs(z) > 0 else 0.0
+
+
+def _cases(r, s):
+    """Sets of files of a ship: (suffix, headings). With speed, matrices depend on the heading."""
+    if r.ships.Fn[s] == 0:
+        return [("", range(cm.NHEADS))]
+    return [(f"_rumbo_{a:03d}", [h]) for h, a in enumerate(cm.ANGLES)]
+
+
+def save_wamit(r, folder):
+    """WAMIT numeric output files .1, .3, .4 and .hst, made dimensionless with ULEN = 1.
+
+    WAMIT uses exp(+i w t), so loads and RAOs are the complex conjugates of those of SPRAI.
+    """
+    folder = os.path.join(folder, "WAMIT")
+    os.makedirs(folder)
+    A, D, K, X = at_origin(r)
+    A, D, K = A / cm.RHO, D / cm.RHO, K / (cm.RHO * cm.GRAV)
+    F = np.conj(r.F) / (cm.RHO * cm.GRAV)
+    X = np.conj(X)
+
+    for s in range(len(r.ships)):
+        for suffix, heads in _cases(r, s):
+            base = os.path.join(folder, f"buque_{s}{suffix}")
+            # with the longest period first
+            points = [(f, h) for f in np.argsort(r.w[s]) for h in heads if r.valid[s, h, f]]
+            with open(base + ".1", "w", newline="\n") as out:
+                for f, h in points:
+                    if h == heads[0]:
+                        w = r.we[s, h, f]
+                        for t in cm.TERMS:
+                            i, j = int(t[0]) - 1, int(t[1]) - 1
+                            out.write(f" {2 * np.pi / w:13.6E} {i + 1:5d} {j + 1:5d} "
+                                      f"{A[s, h, f, i, j]:13.6E} {D[s, h, f, i, j] / w:13.6E}\n")
+            for extension, Z in ((".3", F), (".4", X)):
+                with open(base + extension, "w", newline="\n") as out:
+                    for f, h in points:
+                        for i in range(6):
+                            z = Z[s, h, f, i]
+                            out.write(f" {2 * np.pi / r.we[s, h, f]:13.6E} {cm.ANGLES[h]:13.6E} {i + 1:5d} "
+                                      f"{abs(z):13.6E} {_phase(z):13.6E} {z.real:13.6E} {z.imag:13.6E}\n")
+        with open(os.path.join(folder, f"buque_{s}.hst"), "w", newline="\n") as out:
+            for i in range(6):
+                for j in range(6):
+                    out.write(f" {i + 1:5d} {j + 1:5d} {K[s, i, j]:13.6E}\n")
+    _notes(folder, r, WAMIT_NOTES)
+
+
+################################################################################################
+#                                      HYDROSTAR                                               #
+################################################################################################
+def save_hydrostar(r, folder):
+    """HydroStar text files "for ARIANE": RAO.DAT and the listing of coefficients and loads."""
+    folder = os.path.join(folder, "HydroStar")
+    os.makedirs(folder)
+    A, D, _, X = at_origin(r)
+    # RAO.DAT: x forward, y to starboard, z down; the phase leads the trough of the wave.
+    # In those axes the trough is the highest wave elevation, hence the change of sign.
+    R = -X * np.array([1, -1, -1, 1, -1, -1])
+    R[..., 3:] *= 180 / np.pi
+    order = [0, 1, 5, 2, 3, 4]
+    names = ["X", "Y", "RZ", "Z", "RX", "RY"]
+
+    for s in range(len(r.ships)):
+        freqs = np.argsort(r.w[s])
+        speed = r.ships.Fn[s] * np.sqrt(cm.GRAV * r.ships.L[s])
+        good = [[f for f in freqs if r.valid[s, h, f]] for h in range(cm.NHEADS)]
+        with open(os.path.join(folder, f"buque_{s}_RAO.DAT"), "w", newline="\n") as out:
+            out.write(f"# RAO.DAT pour ARIANE --- corps No 1\n{cm.NHEADS:5d}{cm.NFREQS:5d}\n")
+            for h, angle in enumerate(cm.ANGLES):
+                out.write(f"# L'incidence : {h + 1}\n{angle:9.3f}\n    WFR "
+                          + " ".join(f"{n + 'A':>9} {n + 'P':>9}" for n in names) + "\n")
+                for f in freqs:
+                    # all the headings need the same number of rows
+                    z = np.where(r.valid[s, h, f], R[s, h, f], 0.0)
+                    out.write(f"{r.w[s, f]:7.4f} " + " ".join(
+                        f"{abs(z[i]):9.4f} {-_phase(z[i]) % 360:9.4f}" for i in order) + "\n")
+
+        for suffix, heads in _cases(r, s):
+            with open(os.path.join(folder, f"buque_{s}{suffix}_coeficientes.out"), "w", newline="\n") as out:
+                for f in good[heads[0]]:
+                    out.write(f"\n               Wave frequence     : {r.w[s, f]:7.4f} r/s\n")
+                    if speed:
+                        out.write(f"               Encounter frequence: {r.we[s, heads[0], f]:7.4f} r/s\n")
+                    out.write(f"               Advancing speed    : {speed:7.3f} m/s\n"
+                              "               Waterdepth         : infinite\n")
+                    for title, M in (("Added-mass", A), ("Radiation damping", D)):
+                        out.write(f"\n {title} matrix (dimensionnelle) - corps :   1  1\n  "
+                                  + "".join(f"{j:13d}" for j in range(1, 7)) + "\n")
+                        for i in range(6):
+                            out.write(f" {i + 1}" + "".join(f"{v:13.5E}" for v in M[s, heads[0], f, i]) + "\n")
+                    out.write("\n          First order diffraction loadings (dimensionnels) on corps  1\n")
+                    for h in heads:
+                        out.write(f"            (Freq: {r.w[s, f]:7.4f} r/s  Incidence : {cm.ANGLES[h]:5.1f} deg  "
+                                  f"V: {speed:6.3f} m/s)\n              Amplitude    Phase\n")
+                        for i in range(6):
+                            z = r.F[s, h, f, i]
+                            out.write(f" {i + 1}{abs(z):13.5E} {-_phase(z) % 360:9.3f}\n")
+    _notes(folder, r, HYDROSTAR_NOTES)
+
+
+_COMMON_NOTES = """Punto de referencia de matrices, fuerzas y RAOs: sección media, crujía y flotación.
+Fase de la ola incidente medida en ese mismo punto. Rumbo: 180 = mar de proa, 0 = mar de popa.
+Agua de densidad {rho:g} kg/m3, gravedad {g:g} m/s2, profundidad infinita.
+Los puntos con frecuencia de encuentro no válida (9999,9) {invalid}.
+"""
+WAMIT_NOTES = (_COMMON_NOTES, "no se escriben", """
+Ejes: x hacia proa, y hacia babor, z hacia arriba. Dependencia temporal exp(+iwt).
+ULEN = 1 m.
+  .1    PER I J A(I,J) B(I,J)          A/rho, B/(rho w)
+  .3    PER BETA I MOD PHA RE IM       F/(rho g)
+  .4    PER BETA I MOD PHA RE IM       m/m y rad/m
+  .hst  I J C(I,J)                     C/(rho g), con el peso incluido
+PER es el periodo en segundos. Sin velocidad es el de la ola.
+
+WAMIT no contempla la velocidad de avance. Con Fn > 0 se escribe un juego de ficheros por rumbo, y PER
+es el periodo de encuentro. Correspondencia entre la frecuencia de la ola y la de encuentro [rad/s]:
+""")
+HYDROSTAR_NOTES = (_COMMON_NOTES, "aparecen con ceros en RAO.DAT y no se escriben en el .out", """
+Formato de texto "pour ARIANE" de HydroStar.
+RAO.DAT: x hacia proa, y hacia estribor, z hacia abajo. Traslaciones en m/m y giros en grados/m. La fase,
+  en grados, es el adelanto respecto al valle de la ola. WFR es la frecuencia de la ola [rad/s].
+_coeficientes.out: x hacia proa, y hacia babor, z hacia arriba. Unidades del SI. La fase de las fuerzas,
+  en grados, es el adelanto respecto a la cresta de la ola. Con Fn > 0 hay un fichero por rumbo.
+Frecuencia de la ola y de encuentro [rad/s] de los buques con velocidad:
+""")
+
+
+def _notes(folder, r, notes):
+    common, invalid, text = notes
+    with open(os.path.join(folder, "LEEME.txt"), "w", encoding="utf-8") as f:
+        f.write(common.format(rho=cm.RHO, g=cm.GRAV, invalid=invalid) + text)
+        for s in np.where(r.ships.Fn > 0)[0]:
+            f.write(f"\nBuque {s}\n      ola" + "".join(f"{str(a) + ' grados':>12}" for a in cm.ANGLES) + "\n")
+            for k in np.argsort(r.w[s]):
+                f.write(f"{r.w[s, k]:9.5f}" + "".join(
+                    f"{v:12.5f}" if ok else f"{'no válida':>12}"
+                    for v, ok in zip(r.we[s, :, k], r.valid[s, :, k])) + "\n")
+
+
+FORMATS = {"csv": save_csv, "wamit": save_wamit, "hydrostar": save_hydrostar}
+
+
+def save_all(r, parent, name=None, formats=("csv",)):
+    """Save the results in a new folder inside parent. Nothing is ever removed.
+
+    formats: any of FORMATS. The file to reopen the case is always saved.
+    """
+    unknown = [f for f in formats if f not in FORMATS]
+    if unknown:
+        raise cm.SpraiError("Formato desconocido: " + ", ".join(unknown)
+                            + ". Los admitidos son: " + ", ".join(FORMATS))
+    base = name or "SPRAI_" + datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    folder, n = os.path.join(parent, base), 1
+    while os.path.exists(folder):
+        n += 1
+        folder = os.path.join(parent, f"{base}_{n}")
+    os.makedirs(folder)
+
+    for f in formats:
+        FORMATS[f](r, folder)
     save_case(r, os.path.join(folder, CASE_NAME))
     with open(os.path.join(folder, "informe.json"), "w", encoding="utf-8") as f:
         json.dump(_info(r), f, indent=1, ensure_ascii=False)
@@ -91,7 +266,7 @@ def save_all(r, parent, name=None):
 
 def _info(r):
     return {"version": cm.VERSION, "fecha": r.date, "buques": len(r.ships),
-            "avisos": r.warnings, "redes": r.networks}
+            "avisos": r.warnings, "sucesos": r.events, "redes": r.networks}
 
 
 def save_case(r, path):
@@ -107,4 +282,5 @@ def load_case(path):
             r = cm.Results(cm.Ships(z["ships"]), **{k: z[k] for k in cm.ARRAYS})
     except (OSError, KeyError, ValueError):
         raise cm.SpraiError(f"{os.path.basename(path)} no es un caso guardado por SPRAI.") from None
-    return dataclasses.replace(r, date=info["fecha"], warnings=info["avisos"], networks=info["redes"])
+    return dataclasses.replace(r, date=info["fecha"], warnings=info["avisos"], networks=info["redes"],
+                               events=info.get("sucesos", []))

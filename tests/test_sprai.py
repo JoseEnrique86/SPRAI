@@ -213,8 +213,76 @@ def test_saved_files_and_reopened_case(weights, tmp_path):
     assert back.networks == r.networks and back.warnings == r.warnings
 
 
+def test_wamit_files_satisfy_the_equation_of_motion(weights, tmp_path, monkeypatch):
+    # with the moments moved as M_b = M_a - r x F the set of files is consistent by itself
+    monkeypatch.setattr(cm, "MOMENT_SHIFT_SIGN", -1.0)
+    r = run(weights, ship(Xp=150, Zp=5, Yp=2), ship(Fn=.2, Xb=80))
+    folder = os.path.join(sv.save_all(r, str(tmp_path), formats=["wamit"]), "WAMIT")
+    p = sk.points(r.ships)
+    M = sk.translate_matrix(p["cg"], p["origin"], sk.mass_matrix(r.ships)) / cm.RHO
+    for s, base in ((0, "buque_0"), (1, "buque_1_rumbo_000"), (1, "buque_1_rumbo_150")):
+        C = np.loadtxt(os.path.join(folder, f"buque_{s}.hst"))[:, 2].reshape(6, 6) * cm.GRAV
+        one, three, four = (np.loadtxt(os.path.join(folder, base + e)) for e in (".1", ".3", ".4"))
+        np.testing.assert_allclose(three[:, 3] * np.exp(1j * np.radians(three[:, 4])),
+                                   three[:, 5] + 1j * three[:, 6], atol=1e-5 * three[:, 3].max())
+        periods = one[::18, 0]
+        assert len(periods) == (r.valid[s, 0].sum() if base.endswith("000") else 30)
+        n = len(three) // 6 // len(periods)
+        assert n == (7 if s == 0 else 1)
+        X = (four[:, 5] + 1j * four[:, 6]).reshape(-1, n, 6)
+        F = (three[:, 5] + 1j * three[:, 6]).reshape(-1, n, 6) * cm.GRAV
+        for k, T in enumerate(periods):
+            A, B = np.zeros((6, 6)), np.zeros((6, 6))
+            rows = one[18 * k:18 * k + 18]
+            i, j = rows[:, 1].astype(int) - 1, rows[:, 2].astype(int) - 1
+            A[i, j], B[i, j] = rows[:, 3], rows[:, 4]
+            w = 2 * np.pi / T
+            left = (-w ** 2 * (M[s] + A - 1j * B) + C) @ X[k].T        # exp(+iwt), B/(rho w)
+            np.testing.assert_allclose(left, F[k].T, atol=1e-3 * np.abs(F[k]).max())
+
+
+def test_hydrostar_phases_of_a_ship_that_follows_the_wave(weights, tmp_path):
+    """In long head waves the ship moves with the water. The HydroStar example published by Orcina
+    gives, for 180 degrees and 0.1 rad/s: XP = 270.6, ZP = 360.0 and RYP = 270.8 degrees."""
+    r = run(weights, ship(Xp=87.5))
+    k = r.w[0] ** 2 / cm.GRAV
+    # wave exp(-ikx - iwt): the water moves (-i, 0, 1) and the slope is -ik (bow down: +ik)
+    r.rao[0, 6] = np.stack([-1j * np.ones(30), 0 * k, 1 + 0 * k, 0 * k, 1j * k, 0 * k], -1)
+    folder = os.path.join(sv.save_all(r, str(tmp_path), formats=["hydrostar"]), "HydroStar")
+    lines = open(os.path.join(folder, "buque_0_RAO.DAT")).read().split("\n")
+    assert lines[1].split() == ["7", "30"] and lines[3 + 33 * 6].strip() == "180.000"
+    v = np.array([line.split() for line in lines[5 + 33 * 6:35 + 33 * 6]], float)
+    assert (np.diff(v[:, 0]) > 0).all()
+    np.testing.assert_allclose(v[:, [1, 2]], [[1, 270]] * 30)                      # surge
+    np.testing.assert_allclose(v[:, [7, 8]], [[1, 0]] * 30)                        # heave
+    np.testing.assert_allclose(v[:, 11], np.degrees(np.sort(k)), atol=1e-4)        # pitch
+    np.testing.assert_allclose(v[:, 12], 270)
+    text = open(os.path.join(folder, "buque_0_coeficientes.out")).read()
+    A = sv.at_origin(r)[0][0, 0, np.argmin(r.w[0])]
+    block = text.split("Added-mass matrix")[1].split("\n")[2:8]
+    np.testing.assert_allclose([[float(x) for x in b.split()[1:]] for b in block], A, rtol=1e-4)
+
+
+def test_events_of_a_ship_that_follows_the_wave(weights):
+    r = run(weights, ship(Fn=.1))
+    r.rao[:] = 0                                         # fixed ship: relative motion = wave
+    m0, m2 = sk.relative_moments(r, 0, 175.0)
+    np.testing.assert_allclose(m0, r.energy[0] * m0.max(), rtol=1e-6)
+    e = sk.add_event(r, 0, "deck", 175, 3)
+    np.testing.assert_allclose(e["probability"], np.exp(-4.5 / m0))
+    np.testing.assert_allclose(e["per_hour"], 3600 * np.exp(-4.5 / m0) * np.sqrt(m2 / m0) / 2 / np.pi)
+    k = r.w[0] ** 2 / cm.GRAV                            # head waves, bow following the wave
+    r.rao[0, 6, :, 2] = np.exp(-1j * k * 87.5)
+    assert sk.relative_moments(r, 0, 175.0)[0][6] < 1e-20
+    assert sk.add_event(r, 0, "slam", 175, 3, 2)["probability"][6] == 0
+    with pytest.raises(cm.SpraiError, match="francobordo"):
+        sk.add_event(r, 0, "deck", 175, 0)
+
+
 def test_command_line(weights, tmp_path, capsys):
     example = os.path.join(ROOT, "input_example.csv")
     assert main.main(["--pesos", weights, "--entrada", example, "--salida", str(tmp_path)]) == 0
+    assert main.main(["--pesos", weights, "--entrada", example, "--salida", str(tmp_path), "--formatos", "dwg"]) == 1
+    assert "dwg" in capsys.readouterr().err
     assert main.main(["--pesos", weights, "--entrada", "no.csv", "--salida", str(tmp_path)]) == 1
     assert "No existe" in capsys.readouterr().err

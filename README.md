@@ -9,8 +9,8 @@ Las redes predicen los coeficientes hidrodinámicos (masa añadida, amortiguamie
 ## Uso
 
 1. **Redes:** elige la carpeta con los ficheros `.h5`. El programa indica cuáles son correctos, cuáles faltan y cuáles no encajan.
-2. **Buque y mar:** rellena los datos o importa un CSV como `input_example.csv`, y pulsa *Calcular*.
-3. **Resultados:** consulta gráficas y tablas. *Guardar resultados* crea una carpeta nueva con los CSV y un `caso.npz`, que se puede volver a abrir.
+2. **Buque y mar:** rellena los datos o importa un CSV como `input_example.csv`, y pulsa *Calcular*. El panel de la derecha define la mar, el punto de cálculo y los sucesos (embarque de agua, slamming y emersión de la hélice) del buque seleccionado. *Calcular comportamiento* parte de las RAOs ya calculadas y solo usa las redes si el buque ha cambiado.
+3. **Resultados:** una ventana para los 6 movimientos, otra para las fuerzas y otras para la masa añadida y el amortiguamiento, siempre de 6 en 6. Doble clic en una gráfica la amplía. *Guardar resultados* crea una carpeta nueva con los formatos elegidos y un `caso.npz`, que se puede volver a abrir.
 
 El ejecutable de Windows se genera en GitHub Actions (*Windows executable*, archivo `SPRAI-windows`). Se descomprime y se abre `SPRAI.exe`; no hace falta instalar Python.
 
@@ -21,6 +21,16 @@ pip install -r requirements.txt
 python main.py                                                        # interfaz
 python main.py --pesos CARPETA --entrada input.csv --salida CARPETA   # sin interfaz
 ```
+
+## Formatos de salida
+
+| Formato | Ficheros |
+| --- | --- |
+| CSV | Coeficientes, fuerzas, RAOs, espectros y comportamiento |
+| WAMIT | `.1`, `.3`, `.4` y `.hst`, adimensionales con ULEN = 1 |
+| HydroStar | `RAO.DAT` y listado de coeficientes, en el formato de texto para ARIANE |
+
+Las carpetas `WAMIT` y `HydroStar` incluyen un `LEEME.txt` con ejes, unidades y fases. WAMIT no contempla la velocidad de avance: con Fn > 0 hay un juego de ficheros por rumbo, con el periodo de encuentro. Sin interfaz se eligen con `--formatos csv,wamit,hydrostar`.
 
 ## Cambiar las redes
 

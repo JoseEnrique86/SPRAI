@@ -9,7 +9,7 @@ import numpy as np
 ################################################################################################
 #                                     CONSTANTS                                                #
 ################################################################################################
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 RHO = 1025.0    # fluid density [kg/m3]
 GRAV = 9.8065   # gravity acceleration [m/s2]
@@ -61,8 +61,9 @@ DOF = ["Surge", "Sway", "Heave", "Roll", "Pitch", "Yaw"]
 TERMS = ["11", "13", "15", "22", "24", "26", "31", "33", "35",
          "42", "44", "46", "51", "53", "55", "62", "64", "66"]
 
-COLUMNS = ["L", "B", "T", "Cb", "Cf", "Cm", "CC", "Xb", "Zb", "XG", "YG", "ZG", "GMT", "GML",
-           "Fn", "beta", "Mod", "Dir", "Tp", "Hs", "Xp", "Yp", "Zp"]
+HULL = ["L", "B", "T", "Cb", "Cf", "Cm", "CC", "Xb", "Zb", "XG", "YG", "ZG", "GMT", "GML", "Fn"]
+SEA = ["Mod", "Dir", "Tp", "Hs", "Xp", "Yp", "Zp"]     # they do not change the networks' results
+COLUMNS = HULL + ["beta"] + SEA
 
 # Range of the ships used for training (Romero-Tello et al. 2025, table 10)
 LIMITS = {"L/B": (2.36, 10.0), "B/T": (1.59, 9.04), "Cb": (0.33, 0.89), "Cf": (0.63, 0.95),
@@ -187,6 +188,7 @@ class Results:
     acc_rms: np.ndarray = None   # [s,h,i]
     sm: np.ndarray = None        # [s,h]
     msi: np.ndarray = None       # [s,h]
+    events: list = field(default_factory=list)     # deck wetness, slamming and propeller emergence
     networks: list = field(default_factory=list)   # files used: name and sha256
     warnings: list = field(default_factory=list)
     date: str = field(default_factory=lambda: datetime.datetime.now().isoformat(timespec="seconds"))

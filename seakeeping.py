@@ -1,4 +1,5 @@
 """Seakeeping computation: RAOs, wave spectrum, spectral moments and seakeeping magnitudes."""
+import dataclasses
 import math
 
 import numpy as np
@@ -132,6 +133,9 @@ def _integrate(y, w, valid):
     return np.where(ok, area, 0.0).sum(-1)
 
 
+ENERGY_WARNING = "en estos rumbos solo se integra parte de la energía del oleaje"
+
+
 def spectral_moments(r):
     """Moments of order 0, 2 and 4 of the motion spectra [s,h,i].
 
@@ -149,9 +153,8 @@ def spectral_moments(r):
     for s in range(len(r.ships)):
         low = [f"{a}° ({100 * e:.0f} %)" for a, e in zip(cm.ANGLES, r.energy[s]) if e < 0.95]
         if low:
-            r.warnings.append(f"Buque {s}: en estos rumbos solo se integra parte de la energía del "
-                              "oleaje, y los movimientos quedan por debajo de lo real: "
-                              + ", ".join(low) + ".")
+            r.warnings.append(f"Buque {s}: {ENERGY_WARNING}, y los movimientos quedan por debajo "
+                              "de lo real: " + ", ".join(low) + ".")
     return r
 
 
@@ -198,6 +201,18 @@ def compute(r):
     return r
 
 
+def recompute(r, ships):
+    """New results for other sea states or calculation points, without evaluating the networks.
+
+    ships must have the hulls and speeds of r.
+    """
+    n = len(cm.HULL)
+    if not np.array_equal(ships.table[:, :n], r.ships.table[:, :n]):
+        raise cm.SpraiError("El buque ha cambiado: hay que volver a calcular con las redes.")
+    kept = [w for w in r.warnings if ENERGY_WARNING not in w]
+    return compute(dataclasses.replace(r, ships=ships, warnings=kept, events=[]))
+
+
 ################################################################################################
 #            PROBABILITY OF DECK WETNESS, SLAMMING AND PROPELLER EMERGENCE                     #
 ################################################################################################
@@ -219,3 +234,39 @@ def slamming(draught, velocity, m0, m2):
 
 def propeller_emergence(m0, depth):
     return np.exp(-0.5 * depth ** 2 / m0)
+
+
+# name -> (label, meaning of "height")
+EVENTS = {"deck": ("Embarque de agua", "francobordo"), "slam": ("Slamming", "calado"),
+          "prop": ("Emersión de la hélice", "inmersión")}
+
+
+def relative_moments(r, s, x):
+    """Moments 0 and 2 [h] of the vertical motion relative to the wave, at x [m] from the stern.
+
+    The incident wave is exp(i k x cos(beta) - i we t), with its phase measured at midship.
+    """
+    ships = r.ships
+    here = points(ships)["p"][s]
+    z = translate_raos(here, np.array([x, 0.0, 0.0]), r.rao[s])[..., 2]
+    k = r.w[s] ** 2 / cm.GRAV
+    wave = np.exp(1j * k * (x - ships.L[s] / 2) * np.cos(np.radians(cm.ANGLES))[:, None])
+    S = np.abs(z - wave) ** 2 * r.Sw[s]
+    return [_integrate(S * r.we[s] ** n, r.w[s], r.valid[s]) for n in (0, 2)]
+
+
+def add_event(r, s, kind, x, height, velocity=0.0):
+    """Probability per wave encounter and events per hour, by heading. Stored in r.events."""
+    if height <= 0:
+        raise cm.SpraiError(f"{EVENTS[kind][0]}: {EVENTS[kind][1]} debe ser mayor que cero.")
+    m0, m2 = relative_moments(r, s, x)
+    moving = (m0 > 0) & (m2 > 0)
+    a, b = np.where(moving, m0, 1.0), np.where(moving, m2, 1.0)
+    p = {"deck": lambda: water_on_deck(a, height), "slam": lambda: slamming(height, velocity, a, b),
+         "prop": lambda: propeller_emergence(a, height)}[kind]()
+    p = np.where(moving, p, 0.0)
+    event = {"ship": int(s), "kind": kind, "x": float(x), "height": float(height),
+             "velocity": float(velocity), "probability": p.tolist(),
+             "per_hour": np.where(moving, occurrences_per_hour(a, b, p), 0.0).tolist()}
+    r.events.append(event)
+    return event

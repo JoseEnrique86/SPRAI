@@ -26,13 +26,14 @@ def main(argv=None):
     parser.add_argument("--pesos", help="carpeta con los ficheros .h5 de las redes")
     parser.add_argument("--entrada", default="input.csv", help="fichero de buques (input.csv)")
     parser.add_argument("--salida", default=".", help="carpeta donde se guardan los resultados")
+    parser.add_argument("--formatos", default="csv", help="csv, wamit, hydrostar, separados por comas")
     args = parser.parse_args(argv)
     if args.pesos is None:
         import gui
         return gui.main()
     try:
         r = run(cm.read_inputs(args.entrada), args.pesos)
-        folder = sv.save_all(r, args.salida)
+        folder = sv.save_all(r, args.salida, formats=args.formatos.lower().split(","))
     except (cm.SpraiError, OSError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1

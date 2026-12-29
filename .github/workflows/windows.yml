@@ -26,9 +26,10 @@ jobs:
         run: |
           python tools/random_weights.py pesos_prueba
           $env:PATH = "C:\Windows\System32;C:\Windows"
-          $p = Start-Process dist\SPRAI\SPRAI.exe -ArgumentList "--pesos pesos_prueba --entrada input_example.csv --salida salida" -Wait -PassThru
+          $p = Start-Process dist\SPRAI\SPRAI.exe -ArgumentList "--pesos pesos_prueba --entrada input_example.csv --salida salida --formatos csv,wamit,hydrostar" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "The computation failed: $($p.ExitCode)" }
           if (-not (Get-ChildItem salida -Recurse -Filter caso.npz)) { throw "No results" }
+          if (-not (Get-ChildItem salida -Recurse -Filter buque_0.hst)) { throw "No WAMIT files" }
           $p = Start-Process dist\SPRAI\SPRAI.exe -PassThru
           Start-Sleep 15
           $p.Refresh()
