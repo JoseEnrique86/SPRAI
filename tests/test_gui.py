@@ -289,6 +289,41 @@ def test_drawing_follows_the_ship(window):
     assert (view.azimuth, view.elevation) == gui.drawing.HOME and view.zoom == 1
 
 
+def test_views_parallel_to_the_axes(window):
+    def wait():
+        while window.motion.isActive():
+            QtWidgets.QApplication.processEvents()
+    view = window.view
+    window.fields["Dir"].setText("90")
+    window.fields["Dir"].textEdited.emit("90")
+    seen = {"Bow": ([0, 1, 0], [0, 0, 1]), "Stern": ([0, -1, 0], [0, 0, 1]), "Port": ([-1, 0, 0], [0, 0, 1]),
+            "Starboard": ([1, 0, 0], [0, 0, 1]), "Top": ([1, 0, 0], [0, 1, 0]), "Bottom": ([1, 0, 0], [0, -1, 0])}
+    for name, (right, up) in seen.items():
+        window.view_buttons[name].click()
+        assert window.motion.isActive() or view.view() == name
+        wait()
+        assert view.view() == name and [n for n, b in window.view_buttons.items() if b.isChecked()] == [name]
+        # parallel projection: the size does not depend on the depth, and the axes are those of the screen
+        move = view.project([[9, 5, 3]]) - view.project([[9, 5, 3] - np.array(right) * 2 - np.array(up)])
+        assert move[0] == pytest.approx([2, 1], abs=1e-3)
+        size = {"L = 175 m"} if name in ("Port", "Starboard", "Top", "Bottom") else {"B = 25.4 m", "T = 9.5 m"}
+        assert size <= {t.get_text() for t in window.sketch.axes[0].texts}
+    view.turn(10, 10)
+    window._mark_view()
+    assert view.view() is None and not any(b.isChecked() for b in window.view_buttons.values())
+    window.view_buttons["3D"].click()
+    wait()
+    assert view.view() == "3D" and window.view_buttons["3D"].isChecked()
+
+
+def test_ship_cells_are_centred(window):
+    table, centre = window.ship_table, QtCore.Qt.AlignmentFlag.AlignCenter
+    option, index = QtWidgets.QStyleOptionViewItem(), table.model().index(0, 0)
+    table.itemDelegate().initStyleOption(option, index)
+    assert option.displayAlignment == centre
+    assert table.itemDelegate().createEditor(table, option, index).alignment() == centre
+
+
 @pytest.mark.parametrize("size", [dict(L=175, B=25.4, T=9.5, Cb=.572, Cf=.711, Cm=.97, CC=.9),
                                   dict(L=60, B=17.2, T=6, Cb=.683, Cf=.878, Cm=.963, CC=.9),
                                   dict(L=300, B=50, T=18, Cb=.84, Cf=.91, Cm=.995, CC=.97),

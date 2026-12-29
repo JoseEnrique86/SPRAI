@@ -65,6 +65,12 @@ ESTIMATED = ("They are approximate, for a preliminary stage, and the results dep
 CONTACT = ("José Enrique Gutiérrez Romero", "Universidad Politécnica de Cartagena (UPCT)", "jose.gutierrez@upct.es")
 
 
+VIEW_TIPS = {"3D": "Perspective", "Bow": "Plane YZ, seen from the bow", "Stern": "Plane YZ, seen from the stern",
+             "Port": "Plane XZ, seen from port", "Starboard": "Plane XZ, seen from starboard",
+             "Top": "Plane XY, seen from above", "Bottom": "Plane XY, seen from below"}
+MOTION = 450                                              # time of the turn to another view [ms]
+
+
 def _number(text):
     return float(text.replace(",", "."))
 
@@ -221,6 +227,19 @@ def _line(text, name):
     label = _label(text, name)
     label.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Preferred)
     return label
+
+
+class Centred(W.QStyledItemDelegate):
+    """Cells with their text in the centre, also while it is written."""
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.displayAlignment = QtCore.Qt.AlignmentFlag.AlignCenter
+
+    def createEditor(self, parent, option, index):
+        edit = super().createEditor(parent, option, index)
+        edit.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        return edit
 
 
 class Card(W.QFrame):
@@ -686,9 +705,21 @@ class Window(W.QMainWindow):
         for event in ("button_press_event", "button_release_event", "motion_notify_event", "scroll_event",
                       "resize_event"):
             self.sketch_canvas.mpl_connect(event, self._turn)
-        self.sketch_box = Card()
+        self.sketch_box, line = Card(), W.QHBoxLayout()
+        line.setSpacing(4)
+        line.addWidget(self.sketch_box.head, 1)
+        self.view_buttons = {}
+        for name, tip in VIEW_TIPS.items():
+            button = self.view_buttons[name] = _button(tr(name), lambda n=name: self._go_to(n), "view")
+            button.setCheckable(True)
+            button.setToolTip(tr(tip))
+            line.addWidget(button)
+        self.sketch_box.box.addLayout(line)
+        self.motion = QtCore.QTimer(self.sketch_canvas, interval=10)
+        self.motion.timeout.connect(self._move)
+        self._mark_view()
         self.sketch_box.box.addWidget(self.sketch_canvas, 1)
-        self.sketch_box.box.addWidget(_line(tr("Drag to turn, wheel to zoom, double click to reset. Illustrative hull, "
+        self.sketch_box.box.addWidget(_line(tr("Drag to turn, wheel to zoom, double click for the 3D view. Illustrative hull, "
                                                "generated from the coefficients."), "quiet"))
         top.addWidget(self.sketch_box, 1)
         box.addLayout(top, 1)
@@ -713,6 +744,7 @@ class Window(W.QMainWindow):
         table.horizontalHeader().setSectionResizeMode(W.QHeaderView.ResizeMode.Stretch)
         table.horizontalHeader().setMinimumSectionSize(44)
         table.setFixedHeight(134)
+        table.setItemDelegate(Centred(table))
         table.itemChanged.connect(self._ship_changed)
         table.currentCellChanged.connect(self._cell_selected)
         card.box.addWidget(table)
@@ -948,8 +980,29 @@ class Window(W.QMainWindow):
         self.view.show(values, active, points)
         self.sketch_canvas.draw_idle()
 
+    def _go_to(self, name):
+        """Turn the ship until the camera is in a view."""
+        self.way, self.clock = self.view.move_to(name), QtCore.QElapsedTimer()
+        self.clock.start()
+        self.motion.start()
+        self._mark_view(name)
+
+    def _move(self):
+        t = min(self.clock.elapsed() / MOTION, 1)
+        if t == 1:
+            self.motion.stop()
+        self.way(t * t * (3 - 2 * t))                     # it starts and stops slowly
+        self.sketch_canvas.draw_idle()
+
+    def _mark_view(self, name=None):
+        name = name or self.view.view()
+        for n, button in self.view_buttons.items():
+            button.setChecked(n == name)
+
     def _turn(self, event):
         """Mouse on the drawing of the ship."""
+        if event.name in ("scroll_event", "button_press_event"):
+            self.motion.stop()
         if event.name == "scroll_event":
             self.view.scale(1.15 ** event.step)
         elif event.name == "resize_event":
@@ -963,6 +1016,8 @@ class Window(W.QMainWindow):
         else:
             self.grip = (event.x, event.y) if event.name == "button_press_event" else None
             return
+        if not self.motion.isActive():
+            self._mark_view()
         self.sketch_canvas.draw_idle()
 
     def set_ships(self, table, events=()):

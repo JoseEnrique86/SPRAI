@@ -384,8 +384,22 @@ Frecuencia de la ola y de encuentro [rad/s] de los buques con velocidad:
     "mean of the training ships": "media de los buques de entrenamiento",
     "ship without trim": "buque sin trimado",
     "mean error": "error medio",
-    "Drag to turn, wheel to zoom, double click to reset. Illustrative hull, generated from the coefficients.":
-        "Arrastra para girar, rueda para acercar, doble clic para volver. Casco orientativo, según los coeficientes.",
+    "Drag to turn, wheel to zoom, double click for the 3D view. Illustrative hull, generated from the coefficients.":
+        "Arrastra para girar, rueda para acercar, doble clic para la vista 3D. Casco orientativo, según los coeficientes.",
     "<b>Ship {ships}: data estimated with formulas</b> (in blue italics). They are approximate, and the results depend on them.":
         "<b>Buque {ships}: datos estimados con fórmulas</b> (en cursiva azul). Son aproximados, y los resultados dependen de ellos.",
+    "3D": "3D",
+    "Bow": "Proa",
+    "Stern": "Popa",
+    "Port": "Babor",
+    "Starboard": "Estribor",
+    "Top": "Planta",
+    "Bottom": "Fondo",
+    "Perspective": "Perspectiva",
+    "Plane YZ, seen from the bow": "Plano YZ, visto desde proa",
+    "Plane YZ, seen from the stern": "Plano YZ, visto desde popa",
+    "Plane XZ, seen from port": "Plano XZ, visto desde babor",
+    "Plane XZ, seen from starboard": "Plano XZ, visto desde estribor",
+    "Plane XY, seen from above": "Plano XY, visto desde arriba",
+    "Plane XY, seen from below": "Plano XY, visto desde abajo",
 }

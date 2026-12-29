@@ -403,9 +403,10 @@ def test_every_text_is_translated():
     import ast
     import glob
     import string
+    import drawing
     import estimate
     import re
-    used = {x for pair in sk.EVENTS.values() for x in pair[:2]} | set(estimate.SHIP_TYPES)
+    used = {x for pair in sk.EVENTS.values() for x in pair[:2]} | set(estimate.SHIP_TYPES) | set(drawing.VIEWS)
     used |= {f[2] for f in estimate.FORMULAS.values() if re.match("[a-z]", f[2])} | set(sv.WAMIT_NOTES + sv.HYDROSTAR_NOTES)
     for path in glob.glob(os.path.join(ROOT, "*.py")):
         for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):

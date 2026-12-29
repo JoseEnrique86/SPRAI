@@ -38,6 +38,8 @@ QPushButton:hover {{ background: #eef6f9; border-color: {TEAL}; }}
 QPushButton:pressed {{ background: #dceef3; }}
 QPushButton:focus {{ border-color: {TEAL}; }}
 QPushButton:disabled {{ color: #9aa6b0; background: #f1f4f6; border-color: {LINE}; }}
+QPushButton#view {{ padding: 3px 8px; font-size: 12px; border-radius: 6px; }}
+QPushButton#view:checked {{ background: {DEEP}; border-color: {DEEP}; color: white; }}
 QPushButton#primary {{ background: {DEEP}; color: white; border: 1px solid {DEEP}; font-weight: 600; padding: 8px 22px; }}
 QPushButton#primary:hover {{ background: {TEAL}; border-color: {TEAL}; }}
 QPushButton#primary:disabled {{ background: #b9c7d2; border-color: #b9c7d2; color: white; }}
