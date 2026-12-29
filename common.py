@@ -12,7 +12,7 @@ from lang import tr
 ################################################################################################
 #                                     CONSTANTS                                                #
 ################################################################################################
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 
 RHO = 1025.0    # fluid density [kg/m3]
 GRAV = 9.8065   # gravity acceleration [m/s2]
@@ -153,7 +153,7 @@ class Ships:
         out = []
         for i, row in enumerate(self.table):
             if self.estimated[i]:
-                out.append(["Ship {n}: estimated data, not given: {names}.", dict(n=i + 1, names=", ".join(
+                out.append(["Ship {n}: data estimated with formulas: {names}. They are approximate, and the results depend on them.", dict(n=i + 1, names=", ".join(
                     f"{c} = {row[COLUMNS.index(c)]:.4g}" for c in self.estimated[i]))])
             if self.GMT[i] <= 0:
                 out.append(["Ship {n}: GMT is not positive ({value:.3g} m). The ship is not stable and its roll has no "

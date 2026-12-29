@@ -18,6 +18,7 @@ from lang import tr
 INK, QUIET, LINE, WAVE, ACTIVE = "#16212b", "#5b6873", "#3f5363", "#1f6fc4", "#d4500c"
 EVENT = "#b0186a"
 RED, HULL, DECK, HOUSE, HATCH, FUNNEL, SEA = "#a8402f", "#2f4a63", "#7f9286", "#eef0ee", "#b9a88a", "#d98a2b", "#8fc3e6"
+NARROW = 5.9                    # width under which the labels do not fit in one row [in]
 HOME = (303.0, 23.0)            # azimuth and elevation of the camera [deg]
 
 
@@ -236,7 +237,7 @@ class View:
         p = self.project(self.extent)
         low, high = p.min(0), p.max(0)
         width, height = self.figure.get_size_inches()
-        left, right, bottom, top = .09, .9, .2 if self.points else .13, .84
+        left, right, bottom, top = .09, .84 if width < NARROW else .9, .2 if self.points else .13, .72 if width < NARROW else .84
         scale = max((high[0] - low[0]) / (right - left) / width, (high[1] - low[1]) / (top - bottom) / height) / self.zoom
         x, y = (low + high) / 2 - scale * np.array([width * ((left + right) / 2 - .5),
                                                       height * ((bottom + top) / 2 - .5)])
@@ -337,11 +338,13 @@ class View:
         # one row of labels over the ship, in the order of the points on the screen
         points.sort(key=lambda p: (round(self.project(p[1])[0], 3), -p[1][2]))
         colours = {"B": "#1f6fc4", "G": "#191919", "M": "#7a3fc0", "P": "#0a7d43"}
+        narrow = self.figure.get_size_inches()[0] < NARROW
+        place_of = [(.26, .94), (.26, .83), (.74, .83), (.74, .94)] if narrow else [(.13 + .247 * k, .925) for k in range(4)]
         for k, (letter, place, text, names) in enumerate(points):
             on = self.active in names
             colour, xy = ACTIVE if on else colours[letter], self.project(place)
             self.ax.plot(*xy, "o", ms=7 if on else 5.5, color=colour, mec="white", mew=1, zorder=11)
-            self.ax.annotate(text, xy, xycoords="data", xytext=(.13 + .247 * k, .925), textcoords="axes fraction",
+            self.ax.annotate(text, xy, xycoords="data", xytext=place_of[k], textcoords="axes fraction",
                              fontsize=8.5, color=colour, fontweight="bold" if on else "normal", ha="center", va="center",
                              zorder=12, bbox=dict(fc="white", ec=colour, lw=.8, boxstyle="round,pad=.3"),
                              arrowprops=dict(arrowstyle="-", color=colour, lw=1.3 if on else .8, shrinkB=3))
@@ -358,7 +361,7 @@ class View:
         texts.append((f"Fn = {v['Fn']:g}   ({v['Fn'] * math.sqrt(GRAV * v['L']):.3g} m/s)", "Fn"))
         for k, (text, name) in enumerate(texts):
             colour, _, weight = self._style(name)
-            self.ax.text(.025 + .155 * k, .04, text, transform=self.ax.transAxes, fontsize=9, zorder=12, ha="left",
+            self.ax.text(.025 + .155 * k, .04, text, transform=self.ax.transAxes, fontsize=7 if narrow else 9, zorder=12, ha="left",
                          va="center", color=colour if weight == "bold" else INK, fontweight=weight)
 
     def _waves(self):

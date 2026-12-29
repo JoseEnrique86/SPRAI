@@ -188,11 +188,15 @@ def test_unknown_data_are_estimated(window, weights, monkeypatch, tmp_path):  # 
     cell(0, "CC").setText("")                            # an empty cell is estimated
     assert w.estimated == [{"CC"}] and float(cell(0, "CC").text()) == pytest.approx(.668 + .306 * .572 / .711, abs=1e-3)
     assert cell(0, "CC").font().italic() and "0.306" in cell(0, "CC").toolTip()
+    assert "Ship 1: data" in w.estimate_note.text() and "approximate" in w.estimate_note.text()
+    w.estimate_note.linkActivated.emit("help")
+    assert w.tabs.currentIndex() == 3
     cell(0, "Cf").setText("0.8")                         # and it follows the others
     assert float(cell(0, "CC").text()) == pytest.approx(.668 + .306 * .572 / .8, abs=1e-3)
 
     def fill(dialog):
         assert dialog.checks["CC"].isChecked() and not dialog.edits["CC"].isEnabled()
+        assert "CC = 0.668 + 0.306" in dialog.notice.text() and "Cm =" not in dialog.notice.text()
         dialog.type.setCurrentIndex(1)
         dialog._use_type(1)
         for name, text in (("L", "200"), ("B", "32"), ("T", "12"), ("GMT", "")):
@@ -214,7 +218,7 @@ def test_unknown_data_are_estimated(window, weights, monkeypatch, tmp_path):  # 
     assert w.estimated == [{"CC"}, set(gui.estimate.FORMULAS) - {"Xb"}]
     w.set_folder(weights)
     w.compute()
-    assert not w.errors and "Ship 1: estimated data, not given: CC = 0.8868" in w.notice.text()
+    assert not w.errors and "Ship 1: data estimated with formulas: CC = 0.8868" in w.notice.text()
     sv.save_case(w.results, str(tmp_path / "case.npz"))
     assert sv.load_case(str(tmp_path / "case.npz")).ships.estimated == ships.estimated
     w.change_language("es")
@@ -222,12 +226,39 @@ def test_unknown_data_are_estimated(window, weights, monkeypatch, tmp_path):  # 
     w.change_language("en")
     w.ship_table.setCurrentCell(0, 0)
     cell(0, "CC").setText("0.9")
+    assert "Ship 2: data" in w.estimate_note.text()
     assert w.estimated[0] == set() and not cell(0, "CC").font().italic()
     monkeypatch.setattr(gui.ShipDialog, "exec", lambda d: d.edits["B"].setText("30") or 1)
     w.edit_ship()
     assert w.ships().B.tolist() == [30, 32]
     w.remove_ship()
     assert len(w.estimated) == 1 and w.ships().B.tolist() == [32]
+
+
+def test_window_fits_the_screen(window, monkeypatch):
+    app = QtWidgets.QApplication.instance()
+    shown = []
+    monkeypatch.setattr(gui, "Window", lambda: window)
+    monkeypatch.setattr(window, "showMaximized", lambda: shown.append(1))
+    monkeypatch.setattr(app, "exec", lambda: 0, raising=False)
+    assert gui.main() == 0 and shown
+    free = window.screen().availableGeometry()
+    dialog = gui.ShipDialog(window, window._values(0), window.limits)
+    for w in (window, dialog):
+        assert w.width() <= free.width() and w.height() <= free.height()
+    for code in ("es", "en"):                            # a laptop of 1366 x 768 with its text at 125 %
+        window.change_language(code)
+        hint = window.minimumSizeHint()
+        assert hint.width() <= 1093 and hint.height() <= 580
+
+
+def test_help(window):
+    from PySide6 import QtTest
+    QtTest.QTest.keyClick(window, QtCore.Qt.Key.Key_F1)
+    page = window.tabs.stack.currentWidget()
+    texts = " ".join(label.text() for label in page.findChildren(QtWidgets.QLabel))
+    assert window.tabs.tabText(window.tabs.currentIndex()) == "Help"
+    assert "mailto:jose.gutierrez@upct.es" in texts and "José Enrique Gutiérrez Romero" in texts
 
 
 def test_drawing_follows_the_ship(window):

@@ -224,8 +224,6 @@ Frecuencia de la ola y de encuentro [rad/s] de los buques con velocidad:
         "La carpeta ya tiene un redes.json. No se ha cambiado.",
     "redes.json has been created with the current configuration. Edit it only if the names, the inputs or the outputs change.":
         "Se ha creado redes.json con la configuración actual. Edítalo solo si cambian los nombres, las entradas o las salidas.",
-    "Drag to turn, wheel to zoom, double click to reset. Hull generated from the coefficients; it is not the real one.":
-        "Arrastra para girar, rueda para acercar, doble clic para volver. Casco generado con los coeficientes; no es el real.",
     "Add ship": "Añadir buque",
     "Remove ship": "Quitar buque",
     "Import CSV…": "Importar CSV…",
@@ -318,12 +316,7 @@ Frecuencia de la ola y de encuentro [rad/s] de los buques con velocidad:
     "Estimate everything that can be obtained from L, B, T, Cb and ZG":
         "Estimar todo lo que se puede obtener de L, B, T, Cb y ZG",
     "Leave it empty to estimate it:": "Déjalo vacío para estimarlo:",
-    "The estimates are for a preliminary stage. They come from regressions of the ships used to train the networks and from formulas of naval architecture. Replace them when you know the real data.":
-        "Las estimaciones son para una fase preliminar. Salen de regresiones con los buques de entrenamiento de las redes y de fórmulas de arquitectura naval. Sustitúyelas cuando conozcas los datos reales.",
-    "Values in blue italics are estimated. Empty a cell to estimate it, or write the real value when you know it.":
-        "Los valores en cursiva azul son estimados. Vacía una celda para estimarla, o escribe el valor real cuando lo conozcas.",
     "GMT is not positive: the ship is not stable. Check ZG.": "GMT no es positiva: el buque no es estable. Revisa ZG.",
-    "Ship {n}: estimated data, not given: {names}.": "Buque {n}: datos estimados, no introducidos: {names}.",
     "Ship {n}: GMT is not positive ({value:.3g} m). The ship is not stable and its roll has no meaning. Check ZG.":
         "Buque {n}: GMT no es positiva ({value:.3g} m). El buque no es estable y su balance no tiene sentido. Revisa ZG.",
     "Bulk carrier": "Granelero",
@@ -338,4 +331,61 @@ Frecuencia de la ola y de encuentro [rad/s] de los buques con velocidad:
     "Trawler": "Arrastrero",
     "Tug": "Remolcador",
     "Yacht": "Yate",
+    "Help": "Ayuda",
+    "How to use SPRAI in five steps. F1 opens this page.":
+        "Cómo usar SPRAI en cinco pasos. F1 abre esta página.",
+    "Quick guide": "Guía rápida",
+    "Choose the networks": "Elige las redes",
+    "In Home and Networks, choose the folder with the .h5 files. The table says which ones are correct, missing or not valid.":
+        "En Inicio y Redes, elige la carpeta con los ficheros .h5. La tabla indica cuáles son correctos, cuáles faltan y cuáles no son válidos.",
+    "Define the ships": "Define los buques",
+    "In Ship and sea, add a ship or edit the one that is there. Write L, B, T, Cb and ZG, and mark Estimate in what you do not know. The program says if the ship is within the training range.":
+        "En Buque y mar, añade un buque o edita el que aparece. Escribe L, B, T, Cb y ZG, y marca Estimar en lo que no conozcas. El programa indica si el buque está dentro del rango de entrenamiento.",
+    "Define the sea and the points": "Define la mar y los puntos",
+    "Choose the spectrum, its direction (-1 = no spreading), Hs and Tp. The motions are given at the calculation point. The events (deck wetness, slamming and propeller emergence) are optional.":
+        "Elige el espectro, su dirección (-1 = sin dispersión), Hs y Tp. Los movimientos se dan en el punto de cálculo. Los sucesos (embarque de agua, slamming y emersión de la hélice) son opcionales.",
+    "Press Compute. All the ships of the table are computed, and the results open.":
+        "Pulsa Calcular. Se calculan todos los buques de la tabla y se abren los resultados.",
+    "Study and save the results": "Estudia y guarda los resultados",
+    "Choose the ship, the quantity and the components. A double click enlarges a plot. Save results writes files for CSV, WAMIT or HydroStar, and case.npz, which SPRAI can open again.":
+        "Elige el buque, la magnitud y los componentes. Un doble clic amplía una gráfica. Guardar resultados escribe ficheros CSV, WAMIT o HydroStar, y case.npz, que SPRAI puede volver a abrir.",
+    "Frequent messages": "Avisos frecuentes",
+    "Outside the training range": "Fuera del rango de entrenamiento",
+    "The ship can be computed, but the prediction may not be reliable.":
+        "El buque se puede calcular, pero la predicción puede no ser fiable.",
+    "Encounter frequency that is not valid (9999.9)": "Frecuencia de encuentro no válida (9999.9)",
+    "Those points are left out of the results.": "Esos puntos no intervienen en los resultados.",
+    "Only part of the wave energy is integrated": "Solo se integra parte de la energía del oleaje",
+    "The motions at those headings are below the real ones.":
+        "Los movimientos en esos rumbos quedan por debajo de los reales.",
+    "GMT is not positive": "GMT no es positiva",
+    "The ship is not stable. Check ZG, or write the real GMT.":
+        "El buque no es estable. Revisa ZG o escribe la GMT real.",
+    "Missing networks": "Faltan redes",
+    "The files must have the expected names. If yours are different, press Create redes.json and write them there.":
+        "Los ficheros deben tener los nombres esperados. Si los tuyos son distintos, pulsa Crear redes.json y escríbelos ahí.",
+    "Contact": "Contacto",
+    "Axes and signs": "Ejes y signos",
+    "From the waterline, positive upwards. In the events, Z is positive for deck wetness and negative for slamming and the propeller.":
+        "Desde la flotación, positiva hacia arriba. En los sucesos, Z es positiva para el embarque de agua y negativa para el slamming y la hélice.",
+    "180° head seas, 90° waves towards port, 0° following seas":
+        "180° mar de proa, 90° olas hacia babor, 0° mar de popa",
+    "Data estimated with formulas": "Datos estimados con fórmulas",
+    "See the formulas": "Ver las fórmulas",
+    "They are indicative": "Son orientativos",
+    "They are approximate, for a preliminary stage, and the results depend on them. Write the real values when you know them, above all GMT, which has a great effect on roll.":
+        "Son aproximados, para una fase preliminar, y los resultados dependen de ellos. Escribe los valores reales cuando los conozcas, sobre todo GMT, que influye mucho en el balance.",
+    "If you do not know a value, empty its cell and it will be estimated with a formula.":
+        "Si no conoces un valor, vacía su celda y se estimará con una fórmula.",
+    "Ship {n}: data estimated with formulas: {names}. They are approximate, and the results depend on them.":
+        "Buque {n}: datos estimados con fórmulas: {names}. Son aproximados, y los resultados dependen de ellos.",
+    "Mean of the training ships of the same type": "Media de los buques de entrenamiento del mismo tipo",
+    "regression": "regresión",
+    "mean of the training ships": "media de los buques de entrenamiento",
+    "ship without trim": "buque sin trimado",
+    "mean error": "error medio",
+    "Drag to turn, wheel to zoom, double click to reset. Illustrative hull, generated from the coefficients.":
+        "Arrastra para girar, rueda para acercar, doble clic para volver. Casco orientativo, según los coeficientes.",
+    "<b>Ship {ships}: data estimated with formulas</b> (in blue italics). They are approximate, and the results depend on them.":
+        "<b>Buque {ships}: datos estimados con fórmulas</b> (en cursiva azul). Son aproximados, y los resultados dependen de ellos.",
 }

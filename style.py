@@ -7,6 +7,8 @@ NAVY, DEEP, TEAL, CYAN, ICE, AMBER = "#0a1c30", "#155a86", "#0e7f98", "#2fc4d6",
 INK, QUIET, LINE, PAGE, FIELD = "#16212b", "#5b6873", "#e1e7ed", "#f5f7fa", "#fbfcfd"
 GOOD, BAD = "#0a7d43", "#c2410c"
 
+NOTICE = f"background: #fff6e6; color: {INK}; border: 1px solid #ffd699; border-radius: 8px; padding: 7px 10px; font-size: 12px"
+
 SHEET = """
 * {{ font-family: "Segoe UI Variable Text", "Segoe UI", "Inter", "Helvetica Neue", Arial; font-size: 13px; color: {INK}; }}
 QMainWindow, QDialog, QMessageBox, QWidget#page {{ background: {PAGE}; }}
@@ -15,6 +17,9 @@ QLabel#title {{ font-size: 21px; font-weight: 600; }}
 QLabel#subtitle, QLabel#quiet {{ color: {QUIET}; }}
 QLabel#quiet {{ font-size: 12px; }}
 QLabel#heading {{ font-weight: 600; }}
+QLabel#notice {{ {NOTICE} }}
+QLabel#step {{ background: {DEEP}; color: white; font-weight: 700; border-radius: 12px; min-width: 24px;
+    max-width: 24px; min-height: 24px; max-height: 24px; qproperty-alignment: AlignCenter; }}
 QFrame#card {{ background: white; border: 1px solid {LINE}; border-radius: 12px; }}
 QToolTip {{ background: {NAVY}; color: white; border: 0; padding: 6px; }}
 

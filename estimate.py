@@ -37,16 +37,18 @@ def _gml(v):
     return (.350 * v["Cf"] ** 2 - .405 * v["Cf"] + .146) * v["L"] ** 2 / (v["T"] * v["Cb"]) + v["Zb"] - v["ZG"]
 
 
-# In the order in which they are computed: name -> (function, formula shown to the user)
+# In the order in which they are computed: name -> (function, formula shown to the user, its source, mean error).
+# The errors are those of tools/fit_coefficients.py: Cf, Cm and CC with each ship left out of the fit, and Zb, GMT
+# and GML with the assessment ships of 2025, when Cf is estimated too.
 FORMULAS = {
-    "Cf": (_cf, "Cf = 0.739 + 0.314·Cb − 0.0224·L/B"),                       # [R] error 0.04
-    "Cm": (_cm, "Cm = 0.983 − 2.018·(1 − Cb)^3.5"),                         # [R] error 0.05, form of the HSVA formula
-    "CC": (_cc, "CC = 0.668 + 0.306·Cb/Cf"),                                # [R] error 0.05
-    "Xb": (lambda v: .487 * v["L"], "Xb = 0.487·L"),                        # [R] mean of the parent ships
-    "Zb": (_zb, "Zb = T·[(2.5 − Cb/Cf)/3 − 1]  (Morrish)"),
-    "XG": (lambda v: v["Xb"], "XG = Xb  (no trim)"),
-    "GMT": (_gmt, "GMT = (0.1216·Cf − 0.041)·B²/(T·Cb) + Zb − ZG  (D'Arcangelo)"),
-    "GML": (_gml, "GML = (0.35·Cf² − 0.405·Cf + 0.146)·L²/(T·Cb) + Zb − ZG  (D'Arcangelo)"),
+    "Cf": (_cf, "0.739 + 0.314·Cb − 0.0224·L/B", "regression", "0.04"),                       # [R]
+    "Cm": (_cm, "0.983 − 2.018·(1 − Cb)^3.5", "regression", "0.05"),                         # [R] form of the HSVA formula
+    "CC": (_cc, "0.668 + 0.306·Cb/Cf", "regression", "0.05"),                                # [R]
+    "Xb": (lambda v: .487 * v["L"], "0.487·L", "mean of the training ships", "0.03·L"),      # [R]
+    "Zb": (_zb, "T·[(2.5 − Cb/Cf)/3 − 1]", "Morrish", "0.02·T"),
+    "XG": (lambda v: v["Xb"], "Xb", "ship without trim", ""),
+    "GMT": (_gmt, "(0.1216·Cf − 0.041)·B²/(T·Cb) + Zb − ZG", "D'Arcangelo", "0.008·L"),
+    "GML": (_gml, "(0.35·Cf² − 0.405·Cf + 0.146)·L²/(T·Cb) + Zb − ZG", "D'Arcangelo", "0.17·L"),
 }
 
 
@@ -58,7 +60,7 @@ def fill(ship, names):
     v, out = dict(ship), {}
     for name in names:
         v.pop(name, None)
-    for name, (function, _) in FORMULAS.items():
+    for name, (function, *_) in FORMULAS.items():
         if name in names:
             try:
                 out[name] = v[name] = float(function(v))

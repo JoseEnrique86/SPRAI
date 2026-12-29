@@ -12,7 +12,9 @@ Las redes predicen los coeficientes hidrodinámicos (masa añadida, amortiguamie
 2. **Buque y mar:** cada fila de la tabla es un buque; también se importan de un CSV como `input_example.csv`. *Parámetros de cálculo* define la mar, el punto de cálculo y los sucesos (embarque de agua, slamming y emersión de la hélice) del buque seleccionado, cada uno con las coordenadas X, Y, Z del punto que se estudia, y el modelo 3D muestra sus parámetros: se gira arrastrando y se acerca con la rueda. *Añadir buque* y *Editar buque* piden sus datos, permiten estimar los que no se conozcan y los comparan con el rango de entrenamiento de las redes antes de usarlos; los valores fuera de rango también quedan marcados en la tabla. Después, pulsa *Calcular*.
 3. **Resultados:** una ventana para los 6 movimientos, otra para las fuerzas y otras para la masa añadida y el amortiguamiento, siempre de 6 en 6. Doble clic en una gráfica la amplía. *Guardar resultados* crea una carpeta nueva con los formatos elegidos y un `case.npz`, que se puede volver a abrir.
 
-El programa se abre en inglés. El botón de la parte inferior izquierda lo cambia a español, y el idioma elegido se recuerda.
+4. **Ayuda:** guía rápida, avisos frecuentes, ejes y contacto. También se abre con F1.
+
+El programa se abre a pantalla completa y en inglés. El botón de la parte inferior izquierda lo cambia a español, y el idioma elegido se recuerda.
 
 El ejecutable de Windows se genera en GitHub Actions (*Windows executable*, archivo `SPRAI-windows`). Se descomprime y se abre `SPRAI.exe`; no hace falta instalar Python.
 
@@ -26,7 +28,7 @@ python main.py --weights CARPETA --input input.csv --output CARPETA    # sin int
 
 ## Datos estimados
 
-En una fase preliminar bastan L, B, T y Cb (o el tipo de buque) y la altura del centro de gravedad ZG. El resto se puede estimar con la casilla *Estimar*, o dejando vacía su celda en la tabla o en el CSV. Los valores estimados se ven en cursiva azul y quedan anotados en los resultados.
+En una fase preliminar bastan L, B, T y Cb (o el tipo de buque) y la altura del centro de gravedad ZG. El resto se puede estimar con la casilla *Estimar*, o dejando vacía su celda en la tabla o en el CSV. Los valores estimados se ven en cursiva azul. Un mensaje avisa de que son aproximados al introducirlos, en *Buque y mar* y en los resultados, y la ayuda muestra las fórmulas.
 
 | Dato | Fórmula | Origen | Error medio |
 | --- | --- | --- | --- |

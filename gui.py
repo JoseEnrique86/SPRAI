@@ -60,6 +60,9 @@ FORMATS = {"csv": "CSV (SPRAI tables)", "wamit": "WAMIT (.1, .3, .4 and .hst)",
            "hydrostar": "HydroStar (text for ARIANE)"}
 _TERMS = [t[0] + "," + t[1] for t in cm.TERMS]
 SEA_STATE = ["Mod", "Dir", "Tp", "Hs"]
+ESTIMATED = ("They are approximate, for a preliminary stage, and the results depend on them. Write the real values when you "
+             "know them, above all GMT, which has a great effect on roll.")
+CONTACT = ("José Enrique Gutiérrez Romero", "Universidad Politécnica de Cartagena (UPCT)", "jose.gutierrez@upct.es")
 
 
 def _number(text):
@@ -75,6 +78,12 @@ def _numbers(texts):
         except ValueError:
             pass
     return out
+
+
+def _formula(name):
+    """How a value is estimated: formula, source and mean error."""
+    _, formula, source, error = estimate.FORMULAS[name]
+    return f"{name} = {formula}  ({tr(source)}{', ' + tr('mean error') + ' ' + error if error else ''})"
 
 
 def _column_unit(name):
@@ -192,6 +201,28 @@ def _label(text, name, wrap=False):
     return label
 
 
+def _scroll(widget):
+    """The widget fills the area, and can be scrolled when the screen is too small for it."""
+    area = W.QScrollArea()
+    area.setWidget(widget)
+    area.setWidgetResizable(True)
+    area.viewport().setAutoFillBackground(False)
+    return area
+
+
+def _fit(window, width, height):
+    """Give a window this size, or what the screen allows."""
+    free = window.screen().availableGeometry()
+    window.resize(min(width, free.width() - 30), min(height, free.height() - 60))
+
+
+def _line(text, name):
+    """Label of one line, which does not make the window wider."""
+    label = _label(text, name)
+    label.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Preferred)
+    return label
+
+
 class Card(W.QFrame):
     """White box with a title."""
 
@@ -254,7 +285,7 @@ class Pages(W.QWidget):
         self.buttons.append(button)
         self.box.insertWidget(self.box.count() - 2, button)
         page.setObjectName("page")
-        self.stack.addWidget(page)
+        self.stack.addWidget(_scroll(page))
 
     def setCurrentIndex(self, k):
         self.buttons[k].setChecked(True)
@@ -321,9 +352,12 @@ class ShipDialog(W.QDialog):
         """values: texts by column name. estimated: names of the columns to estimate."""
         super().__init__(parent)
         self.values, self.limits, self.edits, self.checks = dict(values), limits, {}, {}
+        content = W.QWidget()
+        content.setObjectName("page")
         self.text = tr("Add ship") if new else tr("Save changes")
         self.setWindowTitle(tr("Add ship") if new else tr("Edit ship"))
-        box, top = W.QVBoxLayout(self), W.QHBoxLayout()
+        box, top = W.QVBoxLayout(self), W.QHBoxLayout(content)
+        top.setContentsMargins(0, 0, 0, 0)
         box.setContentsMargins(18, 16, 18, 16)
         box.setSpacing(12)
         data, form = Card(tr("Ship data")), W.QGridLayout()
@@ -348,22 +382,22 @@ class ShipDialog(W.QDialog):
             if name in estimate.FORMULAS:
                 check = self.checks[name] = W.QCheckBox(tr("Estimate"))
                 check.setChecked(name in estimated)
-                check.setToolTip(estimate.FORMULAS[name][1])
+                check.setToolTip(_formula(name))
                 check.toggled.connect(self._check)
                 form.addWidget(check, k, 3)
         data.box.addLayout(form)
+        data.box.addStretch()
         top.addWidget(data)
         card = Card(tr("Training range of the networks"))
         self.range = RangeCheck()
         card.box.addWidget(self.range)
         card.box.addSpacing(8)
-        card.box.addWidget(_label(tr("The estimates are for a preliminary stage. They come from regressions of the ships "
-                                     "used to train the networks and from formulas of naval architecture. Replace them "
-                                     "when you know the real data."), "quiet", wrap=True))
+        self.notice = _label("", "notice", wrap=True)     # only when something is estimated
+        card.box.addWidget(self.notice)
         card.box.addStretch()
-        card.setFixedWidth(282)
+        card.setFixedWidth(330)
         top.addWidget(card)
-        box.addLayout(top)
+        box.addWidget(_scroll(content), 1)
         self.state = W.QLabel()
         self.state.setWordWrap(True)
         self.state.setMinimumHeight(36)
@@ -375,6 +409,8 @@ class ShipDialog(W.QDialog):
         line.addWidget(self.add)
         box.addLayout(line)
         self._check()
+        size = content.sizeHint()
+        _fit(self, size.width() + 40, size.height() + 90)
 
     def _use_type(self, k):
         if k > 0:
@@ -399,6 +435,9 @@ class ShipDialog(W.QDialog):
                 self.edits[name].setText(self.values[name])
                 self.edits[name].blockSignals(False)
         numbers = _numbers(self.values)
+        self.notice.setVisible(bool(names))
+        self.notice.setText(f"<b>{tr('Data estimated with formulas')}</b><br>{tr(ESTIMATED)}<br><br>"
+                            + "<br>".join(_formula(name) for name in estimate.FORMULAS if name in names))
         outside = self.range.show_ship(numbers, self.limits)
         try:
             cm.Ships([[numbers[c] for c in cm.COLUMNS]])
@@ -487,10 +526,11 @@ class Window(W.QMainWindow):
         self.results = None
         self.limits = cm.LIMITS
         style.apply(W.QApplication.instance())
-        self.resize(1280, 820)
+        _fit(self, 1280, 820)
         self.setWindowIcon(QtGui.QIcon(QtGui.QPixmap.fromImage(logo.image())))
         set_language(self.settings.value("language", "en"))
         self._build()
+        QtGui.QShortcut(QtGui.QKeySequence("F1"), self, lambda: self.tabs.setCurrentIndex(3))
         self.set_ships([EXAMPLE])
         folder = self.settings.value("pesos", "")
         if folder and os.path.isdir(folder):
@@ -505,6 +545,7 @@ class Window(W.QMainWindow):
         self.tabs.add(self._home_tab(), tr("Home and Networks"))
         self.tabs.add(self._ships_tab(), tr("Ship and sea"))
         self.tabs.add(self._results_tab(), tr("Results"))
+        self.tabs.add(self._help_tab(), tr("Help"))
         self.setCentralWidget(self.tabs)
 
     def change_language(self, code):
@@ -561,6 +602,7 @@ class Window(W.QMainWindow):
         outer.setContentsMargins(20, 18, 20, 16)
         outer.setSpacing(12)
         outer.addWidget(Banner())
+        page.setMinimumHeight(560)
         card = Card(tr("Networks"))
         box = card.box
         outer.addWidget(card, 1)
@@ -631,6 +673,7 @@ class Window(W.QMainWindow):
     # and the calculation point are hidden, and edited in the panel for the selected ship.
     def _ships_tab(self):
         page, box, head = _page(tr("Ship and sea"), tr("Define the ships, the sea and the points to study."))
+        page.setMinimumHeight(700)
         compute = _button(tr("Compute"), self.compute, "primary")
         compute.setDefault(True)
         head.addWidget(compute)
@@ -645,8 +688,8 @@ class Window(W.QMainWindow):
             self.sketch_canvas.mpl_connect(event, self._turn)
         self.sketch_box = Card()
         self.sketch_box.box.addWidget(self.sketch_canvas, 1)
-        self.sketch_box.box.addWidget(_label(tr("Drag to turn, wheel to zoom, double click to reset. Hull generated from "
-                                                "the coefficients; it is not the real one."), "quiet", wrap=True))
+        self.sketch_box.box.addWidget(_line(tr("Drag to turn, wheel to zoom, double click to reset. Illustrative hull, "
+                                               "generated from the coefficients."), "quiet"))
         top.addWidget(self.sketch_box, 1)
         box.addLayout(top, 1)
 
@@ -656,6 +699,7 @@ class Window(W.QMainWindow):
                              (tr("Save CSV…"), self.export_ships)):
             line.addWidget(_button(text, action))
         self.range_state = W.QLabel()
+        self.range_state.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Preferred)
         line.addSpacing(8)
         line.addWidget(self.range_state, 1)
         card.box.addLayout(line)
@@ -663,7 +707,7 @@ class Window(W.QMainWindow):
         for i, name in enumerate(cm.COLUMNS):
             tip = tr(FIELDS[name])
             if name in estimate.FORMULAS:
-                tip += "\n" + tr("Leave it empty to estimate it:") + " " + estimate.FORMULAS[name][1]
+                tip += "\n" + tr("Leave it empty to estimate it:") + " " + _formula(name)
             table.horizontalHeaderItem(i).setToolTip(tip)
             table.setColumnHidden(i, name not in cm.HULL)
         table.horizontalHeader().setSectionResizeMode(W.QHeaderView.ResizeMode.Stretch)
@@ -672,8 +716,9 @@ class Window(W.QMainWindow):
         table.itemChanged.connect(self._ship_changed)
         table.currentCellChanged.connect(self._cell_selected)
         card.box.addWidget(table)
-        card.box.addWidget(_label(tr("Values in blue italics are estimated. Empty a cell to estimate it, or write the real "
-                                     "value when you know it."), "quiet"))
+        self.estimate_note = _line("", "quiet")
+        self.estimate_note.linkActivated.connect(lambda _: self.tabs.setCurrentIndex(3))
+        card.box.addWidget(self.estimate_note)
         box.addWidget(card)
         return page
 
@@ -708,7 +753,7 @@ class Window(W.QMainWindow):
             for k, (name, label) in enumerate(names.items()):
                 if name == "Mod":
                     edit = W.QComboBox()
-                    edit.setMinimumWidth(40)
+                    edit.setMinimumWidth(148)
                     edit.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Fixed)
                     edit.addItems(list(cm.SPECTRA.values()))
                     edit.activated.connect(lambda i: self._set_parameter("Mod", str(i + 1)))
@@ -784,7 +829,7 @@ class Window(W.QMainWindow):
                 item, guess = table.item(n, i), n < len(self.estimated) and column in self.estimated[n]
                 if item:
                     if guess:
-                        notes.setdefault(column, []).append(tr("Estimated:") + " " + estimate.FORMULAS[column][1])
+                        notes.setdefault(column, []).append(tr("Estimated:") + " " + _formula(column))
                     font = item.font()
                     font.setItalic(guess)
                     item.setFont(font)
@@ -793,6 +838,13 @@ class Window(W.QMainWindow):
                     item.setForeground(QtGui.QColor("#8a3208" if wrong else style.TEAL if guess else INK))
                     item.setToolTip("\n".join(notes.get(column, [])))
         table.blockSignals(False)
+        ships = ", ".join(str(n + 1) for n, names in enumerate(self.estimated) if names)
+        self.estimate_note.setStyleSheet(style.NOTICE if ships else "")
+        self.estimate_note.setText(
+            tr("<b>Ship {ships}: data estimated with formulas</b> (in blue italics). They are approximate, and the results "
+               "depend on them.", ships=ships)
+            + f" <a href='help' style='color: {style.TEAL}'>{tr('See the formulas')}</a>" if ships else
+            tr("If you do not know a value, empty its cell and it will be estimated with a formula."))
         if table.rowCount():
             self.range.show_ship(_numbers(self._values(self._row())), self.limits)
         self.range_state.setText(tr("⚠ Outside the training range: ship {list}", list=", ".join(out)) if out else
@@ -1046,6 +1098,7 @@ class Window(W.QMainWindow):
     ## 3. results --------------------------------------------------------------------------------
     def _results_tab(self):
         page, outer, head = _page(tr("Results"), tr("Motions, hydrodynamic coefficients and behaviour at sea."))
+        page.setMinimumHeight(580)
         head.addWidget(_button(tr("Open saved case…"), self.open_case))
         head.addWidget(_button(tr("Save results…"), self.save, "primary"))
         box = W.QHBoxLayout()
@@ -1286,8 +1339,75 @@ class Window(W.QMainWindow):
             self.show_results(r)
 
 
+    ## 4. help -----------------------------------------------------------------------------------
+    def _help_tab(self):
+        page, box, _ = _page(tr("Help"), tr("How to use SPRAI in five steps. F1 opens this page."))
+        columns, left, right = W.QHBoxLayout(), W.QVBoxLayout(), W.QVBoxLayout()
+        columns.setSpacing(12)
+        columns.addLayout(left, 3)
+        columns.addLayout(right, 2)
+        box.addLayout(columns)
+        box.addStretch()
+
+        def card(where, title, rows, number=False):
+            c, grid = Card(title), W.QGridLayout()
+            grid.setVerticalSpacing(10)
+            grid.setHorizontalSpacing(12)
+            grid.setColumnStretch(1, 1)
+            for k, (name, text) in enumerate(rows):
+                if number:
+                    grid.addWidget(_label(str(k + 1), "step"), k, 0, QtCore.Qt.AlignmentFlag.AlignTop)
+                grid.addWidget(_label(f"<b>{name}</b><br>{text}", "", wrap=True), k, 1)
+            c.box.addLayout(grid)
+            where.addWidget(c)
+
+        card(left, tr("Quick guide"), [
+            (tr("Choose the networks"), tr("In Home and Networks, choose the folder with the .h5 files. The table says which "
+                                           "ones are correct, missing or not valid.")),
+            (tr("Define the ships"), tr("In Ship and sea, add a ship or edit the one that is there. Write L, B, T, Cb and ZG, "
+                                        "and mark Estimate in what you do not know. The program says if the ship is within "
+                                        "the training range.")),
+            (tr("Define the sea and the points"), tr("Choose the spectrum, its direction (-1 = no spreading), Hs and Tp. The "
+                                                     "motions are given at the calculation point. The events (deck wetness, "
+                                                     "slamming and propeller emergence) are optional.")),
+            (tr("Compute"), tr("Press Compute. All the ships of the table are computed, and the results open.")),
+            (tr("Study and save the results"), tr("Choose the ship, the quantity and the components. A double click enlarges a "
+                                                  "plot. Save results writes files for CSV, WAMIT or HydroStar, and "
+                                                  "case.npz, which SPRAI can open again.")),
+        ], number=True)
+        card(left, tr("Frequent messages"), [
+            (tr("Outside the training range"), tr("The ship can be computed, but the prediction may not be reliable.")),
+            (tr("Encounter frequency that is not valid (9999.9)"), tr("Those points are left out of the results.")),
+            (tr("Only part of the wave energy is integrated"), tr("The motions at those headings are below the real ones.")),
+            (tr("GMT is not positive"), tr("The ship is not stable. Check ZG, or write the real GMT.")),
+            (tr("Missing networks"), tr("The files must have the expected names. If yours are different, press Create "
+                                        "redes.json and write them there.")),
+        ])
+        contact = Card(tr("Contact"))
+        text = _label(f"<b>{CONTACT[0]}</b><br>{CONTACT[1]}<br><br>"
+                      f"<a href='mailto:{CONTACT[2]}' style='color: {style.TEAL}'>{CONTACT[2]}</a>", "", wrap=True)
+        text.setOpenExternalLinks(True)
+        text.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextBrowserInteraction)
+        contact.box.addWidget(text)
+        right.addWidget(contact)
+        card(right, tr("Axes and signs"), [
+            ("X", tr("From the stern, positive forward")),
+            ("Y", tr("From the centreline, positive to port")),
+            ("Z", tr("From the waterline, positive upwards. In the events, Z is positive for deck wetness and negative for "
+                     "slamming and the propeller.")),
+            (tr("Heading"), tr("180° head seas, 90° waves towards port, 0° following seas")),
+        ])
+        card(right, tr("Data estimated with formulas"), [
+            (tr("They are indicative"), tr(ESTIMATED)),
+            ("Cb", tr("Mean of the training ships of the same type")),
+            *((name, _formula(name).partition(" = ")[2]) for name in estimate.FORMULAS)])
+        left.addStretch()
+        right.addStretch()
+        return page
+
+
 def main():
     app = W.QApplication.instance() or W.QApplication(sys.argv[:1])
     window = Window()
-    window.show()
+    window.showMaximized()                                # it fills the screen, whatever its resolution
     return app.exec()

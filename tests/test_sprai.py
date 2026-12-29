@@ -212,7 +212,7 @@ def test_empty_cells_of_the_ship_file(tmp_path):
     open(path, "w").write("\n".join(rows))
     s = cm.read_inputs(path)
     assert np.isfinite(s.table).all() and len(s.estimated[0]) == 8 and np.isnan(s.inputs()).sum() == 8
-    assert any("estimated data" in cm_text(w) for w in s.warnings())
+    assert any("estimated with formulas" in cm_text(w) for w in s.warnings())
     open(path, "w").write("\n".join([rows[0], rows[1].replace("0.572", "")]))
     with pytest.raises(cm.SpraiError, match="Cb"):       # it depends on the type of ship
         cm.read_inputs(path)
@@ -403,7 +403,10 @@ def test_every_text_is_translated():
     import ast
     import glob
     import string
-    used = {x for pair in sk.EVENTS.values() for x in pair[:2]} | set(sv.WAMIT_NOTES + sv.HYDROSTAR_NOTES)
+    import estimate
+    import re
+    used = {x for pair in sk.EVENTS.values() for x in pair[:2]} | set(estimate.SHIP_TYPES)
+    used |= {f[2] for f in estimate.FORMULAS.values() if re.match("[a-z]", f[2])} | set(sv.WAMIT_NOTES + sv.HYDROSTAR_NOTES)
     for path in glob.glob(os.path.join(ROOT, "*.py")):
         for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
             # tr("...") and the stored messages ["...", dict(...)]
