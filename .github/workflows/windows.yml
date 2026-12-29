@@ -26,15 +26,15 @@ jobs:
         run: |
           python tools/random_weights.py pesos_prueba
           $env:PATH = "C:\Windows\System32;C:\Windows"
-          $p = Start-Process dist\SPRAI\SPRAI.exe -ArgumentList "--pesos pesos_prueba --entrada input_example.csv --salida salida --formatos csv,wamit,hydrostar" -Wait -PassThru
+          $p = Start-Process dist\SPRAI\SPRAI.exe -ArgumentList "--weights pesos_prueba --input input_example.csv --output salida --formats csv,wamit,hydrostar" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "The computation failed: $($p.ExitCode)" }
-          if (-not (Get-ChildItem salida -Recurse -Filter caso.npz)) { throw "No results" }
-          if (-not (Get-ChildItem salida -Recurse -Filter buque_1.hst)) { throw "No WAMIT files" }
+          if (-not (Get-ChildItem salida -Recurse -Filter case.npz)) { throw "No results" }
+          if (-not (Get-ChildItem salida -Recurse -Filter ship_1.hst)) { throw "No WAMIT files" }
           $p = Start-Process dist\SPRAI\SPRAI.exe -PassThru
           Start-Sleep 15
           $p.Refresh()
           if ($p.HasExited) { throw "The interface closed: $($p.ExitCode)" }
-          if ($p.MainWindowTitle -notlike "SPRAI*Comportamiento*") { throw "Unexpected window: '$($p.MainWindowTitle)'" }
+          if ($p.MainWindowTitle -notlike "SPRAI*Seakeeping*") { throw "Unexpected window: '$($p.MainWindowTitle)'" }
           Stop-Process -Id $p.Id
       - run: Copy-Item input_example.csv, README.md dist\SPRAI
         shell: pwsh

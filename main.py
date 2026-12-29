@@ -1,7 +1,7 @@
 """SPRAI: seakeeping prediction based on artificial neural networks.
 
 Without arguments the graphic interface is opened. To compute without interface:
-    python main.py --pesos FOLDER --entrada input.csv --salida FOLDER
+    python main.py --weights FOLDER --input input.csv --output FOLDER
 """
 import argparse
 import sys
@@ -10,6 +10,7 @@ import common as cm
 import predict as prd
 import save as sv
 import seakeeping as sk
+from lang import message, set_language, tr
 
 
 def run(ships, weights):
@@ -22,24 +23,27 @@ def run(ships, weights):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="SPRAI", description="Comportamiento en la mar con redes neuronales")
-    parser.add_argument("--pesos", help="carpeta con los ficheros .h5 de las redes")
-    parser.add_argument("--entrada", default="input.csv", help="fichero de buques (input.csv)")
-    parser.add_argument("--salida", default=".", help="carpeta donde se guardan los resultados")
-    parser.add_argument("--formatos", default="csv", help="csv, wamit, hydrostar, separados por comas")
+    # the Spanish names are those of the previous versions
+    parser = argparse.ArgumentParser(prog="SPRAI", description="Seakeeping prediction with neural networks")
+    parser.add_argument("--weights", "--pesos", help="folder with the .h5 files of the networks")
+    parser.add_argument("--input", "--entrada", default="input.csv", help="ship file (input.csv)")
+    parser.add_argument("--output", "--salida", default=".", help="folder where the results are saved")
+    parser.add_argument("--formats", "--formatos", default="csv", help="csv, wamit, hydrostar, separated by commas")
+    parser.add_argument("--language", "--idioma", default="en", choices=["en", "es"])
     args = parser.parse_args(argv)
-    if args.pesos is None:
+    if args.weights is None:
         import gui
         return gui.main()
+    set_language(args.language)
     try:
-        r = run(cm.read_inputs(args.entrada), args.pesos)
-        folder = sv.save_all(r, args.salida, formats=args.formatos.lower().split(","))
+        r = run(cm.read_inputs(args.input), args.weights)
+        folder = sv.save_all(r, args.output, formats=args.formats.lower().split(","))
     except (cm.SpraiError, OSError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
     for text in r.warnings:
-        print("Aviso:", text)
-    print("Resultados guardados en", folder)
+        print(tr("Warning:"), message(text))
+    print(tr("Results saved in"), folder)
     return 0
 
 

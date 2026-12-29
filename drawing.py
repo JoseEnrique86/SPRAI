@@ -1,18 +1,32 @@
-"""Schematic drawing of a ship with its parameters (texts in Spanish).
+"""Three-dimensional view of a ship with its parameters.
 
-The shapes are generated from the coefficients of the ship. They are not the real hull.
+The hull is generated from the main dimensions and the coefficients: its volume, waterplane,
+midship section and centreline plane have the areas given by Cb, Cf, Cm and CC. The rest of the
+shape (bow, stern, deck, superstructure) is only illustrative.
+
+Axes: x from the stern forward, y to port, z upwards from the waterline.
 """
 import math
 
 import numpy as np
+from matplotlib.collections import LineCollection, PolyCollection
+from matplotlib.colors import to_rgb
 
-INK, QUIET, AXIS, WATER, HULL, TOP, ACTIVE = "#191919", "#666666", "#8a8a8a", "#257de0", "#cfe2f8", "#ececec", "#d4500c"
+from common import GRAV
+from lang import tr
+
+INK, QUIET, LINE, WAVE, ACTIVE = "#16212b", "#5b6873", "#3f5363", "#1f6fc4", "#d4500c"
+RED, HULL, DECK, HOUSE, HATCH, FUNNEL, SEA = "#a8402f", "#2f4a63", "#7f9286", "#eef0ee", "#b9a88a", "#d98a2b", "#8fc3e6"
+HOME = (303.0, 23.0)            # azimuth and elevation of the camera [deg]
 
 
+################################################################################################
+#                                          HULL FORM                                           #
+################################################################################################
 def _exponent(c):
     """n of the curve x^n + y^n = 1 whose quarter has an area coefficient c."""
     low, high = 0.3, 200.0
-    for _ in range(60):
+    for _ in range(50):
         n = math.sqrt(low * high)
         if math.gamma(1 + 1 / n) ** 2 / math.gamma(1 + 2 / n) < c:
             low = n
@@ -21,137 +35,340 @@ def _exponent(c):
     return n
 
 
-def _curve(c, points=60):
-    """Quarter of curve of area coefficient c: t from 0 to 1 and ordinate from 1 to 0."""
-    n = _exponent(min(max(c, 0.3), 0.999))
-    a = np.linspace(0, math.pi / 2, points)
-    return np.sin(a) ** (2 / n), np.cos(a) ** (2 / n)
+def _ends(u, c, share):
+    """Curve along the ship, 1 amidships and 0 at both ends, with area coefficient c.
+
+    share: part of the missing area that is lost at the stern.
+    """
+    t = np.abs(2 * u - 1)
+    aft, fore = (_exponent(1 - min(2 * part * (1 - c), .65)) for part in (share, 1 - share))
+    n = np.where(u < .5, aft, fore)
+    return np.maximum(1 - t ** n, 0) ** (1 / n)
 
 
-def _both_ends(c, L, share):
-    """Ordinate along the ship, 1 amidships. share: part of the missing area lost at the stern."""
-    ta, ya = _curve(1 - 2 * share * (1 - c))
-    tf, yf = _curve(1 - 2 * (1 - share) * (1 - c))
-    return np.concatenate([L / 2 * (1 - ta[::-1]), L / 2 * (1 + tf)]), np.concatenate([ya[::-1], yf])
+class Hull:
+    """Mesh of the hull. Stations u in [0, 1] and points along each half section."""
+
+    def __init__(self, v, stations=81, points=19):
+        self.v, L, B, T = v, v["L"], v["B"], v["T"]
+        a = np.linspace(0, np.pi, stations)
+        u = self.u = (1 - np.cos(a)) / 2                    # stations closer to each other at the ends
+        self.b = B / 2 * _ends(u, v["Cf"], .3)              # half breadth at the waterline
+        self.d = T * _ends(u, v["CC"], .72)                 # draught of the centreline
+        t = np.abs(2 * u - 1)
+
+        # section coefficient: Cm amidships, lower towards the ends until the volume is Cb L B T
+        def sections(end):
+            return v["Cm"] - (v["Cm"] - end) * t ** 1.6
+
+        def volume(end):
+            return np.trapezoid(2 * self.b * self.d * sections(end), u * L) / (L * B * T)
+        low, high = .2, .995
+        for _ in range(40):
+            end = (low + high) / 2
+            low, high = (end, high) if volume(end) < v["Cb"] else (low, end)
+        self.c = sections(end)
+        self.volume = volume(end)
+
+        s = np.linspace(0, np.pi / 2, points)
+        n = np.array([_exponent(c) for c in self.c])[:, None]
+        # half sections, from the keel to the waterline
+        y = self.b[:, None] * np.sin(s) ** (2 / n)
+        z = -self.d[:, None] * np.cos(s) ** (2 / n)
+        self.under = np.stack([np.broadcast_to(u[:, None] * L, y.shape), y, z], -1)
+
+        # above the waterline: flare, sheer, raked stem and transom
+        self.D = 0.62 * T + 0.018 * L
+        sheer = self.D * (1 + .55 * np.clip((u - .8) / .2, 0, 1) ** 1.6 + .06 * np.clip((.2 - u) / .2, 0, 1))
+        full = np.where(u < .5, .74 + .26 * (1 - np.clip((.3 - u) / .3, 0, 1) ** 2.2),
+                        np.maximum(1 - np.clip((u - .68) / .32, 0, 1) ** 2.3, 0) ** .8)
+        deck = np.maximum(B / 2 * full, self.b)
+        h = np.linspace(0, 1, 9)[None, :]
+        rise = np.where(u[:, None] < .5, h ** .45, h ** 1.5)
+        y = self.b[:, None] + (deck - self.b)[:, None] * rise
+        z = sheer[:, None] * h
+        x = u[:, None] * L + .05 * L * h * np.clip((u[:, None] - .7) / .3, 0, 1) ** 2 \
+            - .02 * L * h * np.clip((.2 - u[:, None]) / .2, 0, 1) ** 2
+        self.above = np.stack([x, y, z], -1)
+
+    def section(self, half=True):
+        """Midship section at the waterline and below."""
+        k = len(self.u) // 2
+        p = self.under[k]
+        return np.concatenate([p, (p * [1, -1, 1])[::-1]])
+
+    def waterplane(self):
+        p = self.under[:, -1]
+        return np.concatenate([p, (p * [1, -1, 1])[::-1]])
+
+    def centreplane(self):
+        L = self.v["L"]
+        x = self.u * L
+        return np.concatenate([np.stack([x, 0 * x, -self.d], -1), [[L, 0, 0], [0, 0, 0]]])
 
 
-class _Pen:
-    def __init__(self, ax, active):
-        self.ax, self.active = ax, active
+def _quads(grid):
+    """Quadrilaterals [n,4,3] of a grid of points of the port side, with outward normals."""
+    a, b, c, d = grid[:-1, :-1], grid[1:, :-1], grid[1:, 1:], grid[:-1, 1:]
+    port = np.stack([d, c, b, a], 2).reshape(-1, 4, 3)
+    starboard = (port * [1, -1, 1])[:, ::-1]
+    return np.concatenate([port, starboard])
+
+
+def _box(x0, x1, half, z0, z1):
+    p = np.array([[x, y, z] for x in (x0, x1) for y in (-half, half) for z in (z0, z1)])
+    return p[[[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [1, 5, 7, 3]]]
+
+
+################################################################################################
+#                                            VIEW                                              #
+################################################################################################
+class View:
+    """Draws a ship on a Matplotlib figure. The camera can be turned."""
+
+    def __init__(self, figure):
+        self.figure = figure
+        self.azimuth, self.elevation = HOME
+        self.zoom = 1.0
+        self.ship = self.active = None
+
+    def show(self, v, active=None):
+        if self.ship is None or self.ship.v != v:
+            self.ship = Hull(v)
+        self.active = active
+        self.draw()
+
+    def turn(self, azimuth, elevation):
+        self.azimuth += azimuth
+        self.elevation = min(max(self.elevation + elevation, 4), 75)
+        self.draw()
+
+    def scale(self, factor):
+        self.zoom = min(max(self.zoom * factor, .6), 4)
+        self.draw()
+
+    def home(self):
+        (self.azimuth, self.elevation), self.zoom = HOME, 1.0
+        self.draw()
+
+    ## projection ---------------------------------------------------------------------------------
+    def _camera(self):
+        v, a, e = self.ship.v, math.radians(self.azimuth), math.radians(self.elevation)
+        self.centre = np.array([.5 * v["L"], 0, 0])
+        size = max(v["L"], 2.5 * v["B"])
+        back = np.array([math.cos(e) * math.cos(a), math.cos(e) * math.sin(a), math.sin(e)])
+        right = np.array([-math.sin(a), math.cos(a), 0])
+        self.axes3 = np.stack([right, np.cross(back, right), back])
+        self.distance = 2.1 * size
+        self.eye = self.centre + self.distance * back
+        light = np.array([-.3, .62, .9]) @ self.axes3      # it follows the camera, from the upper left
+        self.light = light / np.linalg.norm(light)
+        self.half = light + back
+        self.half = self.half / np.linalg.norm(self.half)
+
+    def project(self, p):
+        q = (np.asarray(p, float) - self.centre) @ self.axes3.T
+        return q[..., :2] * (self.distance / (self.distance - q[..., 2]))[..., None]
+
+    def _faces(self, faces, colour, z, alpha=1.0, shine=.18, both=False):
+        """Shaded faces, the ones that look at the camera, from back to front."""
+        normal = np.cross(faces[:, 2] - faces[:, 0], faces[:, 3] - faces[:, 1])
+        length = np.linalg.norm(normal, axis=1)
+        faces, normal = faces[length > 0], normal[length > 0] / length[length > 0, None]
+        ray = self.eye - faces.mean(1)
+        front = (normal * ray).sum(1) > 0
+        if both:
+            normal = np.where(front[:, None], normal, -normal)
+        else:
+            faces, normal, ray = faces[front], normal[front], ray[front]
+        order = np.argsort(-np.linalg.norm(ray, axis=1))
+        diffuse = np.clip(normal @ self.light, 0, 1)
+        shade = .55 + .6 * diffuse
+        rgb = np.clip(np.array(to_rgb(colour)) * shade[:, None]
+                      + shine * np.clip(normal @ self.half, 0, 1)[:, None] ** 30, 0, 1)
+        rgba = np.column_stack([rgb, np.full(len(rgb), alpha)])[order]
+        self.ax.add_collection(PolyCollection(self.project(faces[order]), facecolors=rgba, zorder=z,
+                                              edgecolors=rgba if alpha == 1 else "none", linewidths=.5))
+
+    def _polygon(self, points, z, **style):
+        self.ax.add_collection(PolyCollection([self.project(points)], zorder=z, **style))
+
+    def _lines(self, segments, z, **style):
+        self.ax.add_collection(LineCollection([self.project(s) for s in segments], zorder=z, **style))
+
+    ## drawing ------------------------------------------------------------------------------------
+    def draw(self):
+        if self.ship is None:
+            return
+        self.figure.clear()
+        ax = self.ax = self.figure.add_axes([0, 0, 1, 1])
         ax.set_axis_off()
+        self._camera()
+        ship = self.ship
+        self.extent = [*ship.above[[0, -1], -1], *ship.under[::8, 0], *ship.under[::8, -1]]
 
-    def _style(self, names):
+        ghost = self.active in ("Cb", "Cf", "Cm", "CC", "Xb", "Zb", "XG", "YG", "ZG", "GMT", "GML")
+        body = .3 if ghost else 1.0
+        # the camera is above the water: what is under it is drawn first, and the water over it
+        self._faces(_quads(ship.under), ACTIVE if self.active == "Cb" else RED, 1, .75 if self.active == "Cb" else body)
+        self._planes(2)
+        self._water(3)
+        self._faces(_quads(ship.above), HULL, 4, body)
+        aft = ship.above[0]
+        self._faces(np.stack([aft[:-1], aft[1:], aft[1:] * [1, -1, 1], aft[:-1] * [1, -1, 1]], 1)[:, ::-1], HULL, 4, body)
+        edge = ship.above[:, -1]
+        strip = np.stack([edge[:-1], edge[1:], edge[1:] * [1, -1, 1], edge[:-1] * [1, -1, 1]], 1)[:, ::-1]
+        self._faces(strip, DECK, 5, body, shine=0)
+        self._lines([edge, edge * [1, -1, 1]], 5.1, colors=INK, linewidths=.7, alpha=max(body, .5))
+        self._superstructure(6, body if body == 1 else .14)
+        self._dimensions()
+
+        self._waves()
+        self._fit()
+        self._labels()
+
+    def _fit(self):
+        """Everything that has been drawn, between the labels above and the coefficients below."""
+        p = self.project(self.extent)
+        low, high = p.min(0), p.max(0)
+        width, height = self.figure.get_size_inches()
+        left, right, bottom, top = .07, .93, .13, .84
+        scale = max((high[0] - low[0]) / (right - left) / width, (high[1] - low[1]) / (top - bottom) / height) / self.zoom
+        x, y = (low + high) / 2 - scale * np.array([width * ((left + right) / 2 - .5),
+                                                      height * ((bottom + top) / 2 - .5)])
+        self.ax.set_xlim(x - scale * width / 2, x + scale * width / 2)
+        self.ax.set_ylim(y - scale * height / 2, y + scale * height / 2)
+
+    def _planes(self, z):
+        """The area measured by the coefficient that is being edited."""
+        plane = {"Cf": self.ship.waterplane, "Cm": self.ship.section, "CC": self.ship.centreplane}.get(self.active)
+        if plane:
+            self._polygon(plane(), 7, facecolors=ACTIVE, edgecolors=ACTIVE, alpha=.6, linewidths=1.5)
+
+    def _water(self, z):
+        v = self.ship.v
+        L, W = v["L"], max(.42 * v["L"], 1.6 * v["B"])
+        x0, x1 = -.28 * L, 1.3 * L
+        self._polygon([[x0, -W, 0], [x1, -W, 0], [x1, W, 0], [x0, W, 0]], z, facecolors=SEA, alpha=.36, edgecolors="none")
+        lines = [[[x, -W, 0], [x, W, 0]] for x in np.linspace(x0, x1, 17)]
+        lines += [[[x0, y, 0], [x1, y, 0]] for y in np.linspace(-W, W, 9)]
+        self._lines(lines, z, colors="white", linewidths=.6, alpha=.55)
+        self._polygon(self.ship.waterplane(), z + .1, facecolors="none", edgecolors="white", linewidths=1.2)
+
+    def _superstructure(self, z, alpha):
+        v, D = self.ship.v, self.ship.D
+        L, B = v["L"], v["B"]
+        h = min(.42 * B, .075 * L)
+        boxes = [(_box(.30 * L + i * .125 * L, .30 * L + i * .125 * L + .1 * L, .34 * B, D, D + .25 * h), HATCH)
+                 for i in range(4)]
+        boxes += [(_box(.09 * L, .2 * L, .4 * B, D, D + h), HOUSE),
+                  (_box(.15 * L, .195 * L, .48 * B, D + h, D + 1.35 * h), HOUSE),
+                  (_box(.1 * L, .135 * L, .11 * B, D + h, D + 1.75 * h), FUNNEL)]
+        self.extent += [p for b, _ in boxes for p in b[-1]]
+        far = [-np.linalg.norm(self.eye - b.mean((0, 1))) for b, _ in boxes]
+        level = [b[..., 2].min() for b, _ in boxes]
+        order = sorted(range(len(boxes)), key=lambda i: (round(level[i], 6), far[i]))
+        for k, i in enumerate(order):
+            self._faces(boxes[i][0], boxes[i][1], z + .01 * k, alpha, shine=0)
+        # windows of the bridge
+        x, y, low, high = .1955 * L, .46 * B, D + 1.14 * h, D + 1.26 * h
+        if np.dot([1, 0, 0], self.eye - [x, 0, low]) > 0 and alpha == 1:
+            self._polygon([[x, -y, low], [x, y, low], [x, y, high], [x, -y, high]], z + .5, facecolors=INK)
+
+    ## parameters ----------------------------------------------------------------------------------
+    def _style(self, *names):
         on = self.active in names
-        return dict(color=ACTIVE if on else INK, fontweight="bold" if on else "normal"), ACTIVE if on else AXIS
+        return (ACTIVE, 1.8, "bold") if on else (LINE, 1.0, "normal")
 
-    def dimension(self, a, b, text, *names, side=None):
-        """Dimension line from a to b. side: horizontal alignment of the text of a vertical one."""
-        style, colour = self._style(names)
-        self.ax.annotate("", a, b, arrowprops=dict(arrowstyle="<->", color=colour, lw=1.6 if style["color"] == ACTIVE else .9,
-                                                   shrinkA=0, shrinkB=0))
-        middle = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
-        offset, ha, va = ((0, 1), "center", "bottom") if side is None else ((4 if side == "left" else -4, 0), side, "center")
-        self.ax.annotate(text, middle, xytext=offset, textcoords="offset points", ha=ha, va=va, fontsize=8, **style)
+    def _text(self, xy, text, colour, weight, side=0, va="center"):
+        """side: 0 on the point, 1 to its right, -1 to its left."""
+        self.ax.annotate(text, xy, xytext=(8 * side, 0), textcoords="offset points", fontsize=8.5, color=colour,
+                         fontweight=weight, zorder=12, ha=["center", "left", "right"][side], va=va,
+                         bbox=dict(fc="white", ec="none", alpha=.82, boxstyle="round,pad=.15"))
 
-    def point(self, x, y, letter, *names, side="left", text=None):
-        style, _ = self._style(names)
-        colour = style["color"]
-        self.ax.plot([x], [y], "o", ms=5, color=colour, mec="white", mew=.8, zorder=5)
-        self.ax.annotate(text or letter, (x, y), xytext=(6 if side == "left" else -6, 0), textcoords="offset points",
-                         ha=side, va="center", fontsize=8, zorder=6,
-                         bbox=dict(fc="white", ec="none", alpha=.65, pad=.6), **{**style, "fontweight": "bold"})
+    def _dimension(self, a, b, name, guides=(), where=.5, away=None):
+        """Dimension line between two points of the space, with its value.
 
-    def text(self, x, y, text, *names, **kw):
-        self.ax.text(x, y, text, fontsize=8, **{**dict(ha="center", va="center"), **self._style(names)[0], **kw})
+        away: point of the space from which the text moves away, to one side of the line.
+        """
+        colour, width, weight = self._style(name)
+        self.extent += [a, b]
+        p, q = self.project([a, b])
+        self.ax.annotate("", p, q, zorder=9, arrowprops=dict(
+            arrowstyle="<|-|>", color=colour, lw=width, mutation_scale=9, shrinkA=0, shrinkB=0))
+        self._lines(guides, 3.5, colors=colour, linewidths=.8, alpha=.8)
+        place, side = p + where * (q - p), 0
+        if away is not None:
+            side = 1 if place[0] > self.project(away)[0] else -1
+        self._text(place, f"{name} = {self.ship.v[name]:g} m", colour, weight, side)
 
-    def guide(self, x, y0, y1):
-        self.ax.plot([x, x], [y0, y1], color=AXIS, lw=.6, ls=":")
+    def _dimensions(self):
+        v = self.ship.v
+        L, B, T = v["L"], v["B"], v["T"]
+        side = 1 if math.sin(math.radians(self.azimuth)) > 0 else -1       # side of the camera
+        self.end = 1 if math.cos(math.radians(self.azimuth)) > 0 else -1   # end of the camera
+        step = max(.5 * B, .06 * L)
+        rows = sorted([(v["Xb"], "Xb"), (v["XG"], "XG"), (v["Xp"], "Xp"), (L, "L")], key=lambda r: r[0])
+        for k, (x, name) in enumerate(rows):
+            y = side * (.5 * B + (k + .7) * step)
+            self._dimension([0, y, 0], [x, y, 0], name, [[[x, 0, 0], [x, y + side * .15 * step, 0]]], where=.38 + .08 * k)
+        self._lines([[[0, 0, 0], [0, side * (.5 * B + 3.85 * step), 0]]], 3.5, colors=LINE, linewidths=.8, alpha=.8)
+        near, x = (L, 1.07 * L) if self.end > 0 else (0, -.07 * L)
+        self._dimension([x, -B / 2, 0], [x, B / 2, 0], "B",
+                        [[[.5 * L, s * B / 2, 0], [x, s * B / 2, 0]] for s in (-1, 1)], away=[.5 * L, 0, 0])
+        low = [near, side * .5 * B, -T]
+        self._dimension([near, side * .5 * B, 0], low, "T", [[[near + (.5 * L - near) * .2, 0, -T], low]],
+                        away=[.5 * L, 0, 0])
 
+    def _labels(self):
+        """Values of points and coefficients around the ship, joined to their place."""
+        v = self.ship.v
+        points = [("B", (v["Xb"], 0, v["Zb"]), tr("Centre of buoyancy") + f"\nZb = {v['Zb']:g} m", ("Xb", "Zb")),
+                  ("G", (v["XG"], v["YG"], v["ZG"]),
+                   tr("Centre of gravity") + f"\nYG = {v['YG']:g} m, ZG = {v['ZG']:g} m", ("XG", "YG", "ZG")),
+                  ("M", (v["XG"], v["YG"], v["ZG"] + v["GMT"]),
+                   tr("Metacentre") + f"\nGMT = {v['GMT']:g} m, GML = {v['GML']:g} m", ("GMT", "GML")),
+                  ("P", (v["Xp"], v["Yp"], v["Zp"]),
+                   tr("Calculation point") + f"\nYp = {v['Yp']:g} m, Zp = {v['Zp']:g} m", ("Xp", "Yp", "Zp"))]
+        # one row of labels over the ship, in the order of the points on the screen
+        points.sort(key=lambda p: (round(self.project(p[1])[0], 3), -p[1][2]))
+        colours = {"B": "#1f6fc4", "G": "#191919", "M": "#7a3fc0", "P": "#0a7d43"}
+        for k, (letter, place, text, names) in enumerate(points):
+            on = self.active in names
+            colour, xy = ACTIVE if on else colours[letter], self.project(place)
+            self.ax.plot(*xy, "o", ms=7 if on else 5.5, color=colour, mec="white", mew=1, zorder=11)
+            self.ax.annotate(text, xy, xycoords="data", xytext=(.13 + .247 * k, .925), textcoords="axes fraction",
+                             fontsize=8.5, color=colour, fontweight="bold" if on else "normal", ha="center", va="center",
+                             zorder=12, bbox=dict(fc="white", ec=colour, lw=.8, boxstyle="round,pad=.3"),
+                             arrowprops=dict(arrowstyle="-", color=colour, lw=1.3 if on else .8, shrinkB=3))
+        texts = [(f"{n} = {v[n]:g}", n) for n in ("Cb", "Cf", "Cm", "CC")]
+        texts.append((f"Fn = {v['Fn']:g}   ({v['Fn'] * math.sqrt(GRAV * v['L']):.3g} m/s)", "Fn"))
+        for k, (text, name) in enumerate(texts):
+            colour, _, weight = self._style(name)
+            self.ax.text(.025 + .155 * k, .04, text, transform=self.ax.transAxes, fontsize=9, zorder=12, ha="left",
+                         va="center", color=colour if weight == "bold" else INK, fontweight=weight)
 
-def draw_ship(figure, v, active=None):
-    """v: value of every column of the ship table. active: parameter to highlight."""
-    figure.clear()
-    grid = figure.add_gridspec(2, 2, width_ratios=[2.3, 1], height_ratios=[1.35, 1])
-    _profile(_Pen(figure.add_subplot(grid[0, :]), active), v)
-    _plan(_Pen(figure.add_subplot(grid[1, 0]), active), v)
-    _section(_Pen(figure.add_subplot(grid[1, 1]), active), v)
-
-
-def _profile(pen, v):
-    ax, L, T = pen.ax, v["L"], v["T"]
-    deck = .75 * T
-    x, depth = _both_ends(v["CC"], L, .7)
-    ax.fill(x, -T * depth, color=HULL, lw=0)
-    ax.fill([0, L, 1.035 * L, .85 * L, .3 * L, -.015 * L], [0, 0, 1.3 * deck, deck, deck, 1.05 * deck], color=TOP, lw=0)
-    ax.fill([.07 * L, .07 * L, .2 * L, .2 * L], [deck, 2.1 * deck, 2.1 * deck, deck], color=TOP, lw=0)
-    ax.plot(np.concatenate([[-.015 * L], x, [1.035 * L, .85 * L, .3 * L, -.015 * L]]),
-            np.concatenate([[1.05 * deck], -T * depth, [1.3 * deck, deck, deck, 1.05 * deck]]), color=INK, lw=1.3)
-    ax.plot([.07 * L, .07 * L, .2 * L, .2 * L], [deck, 2.1 * deck, 2.1 * deck, deck], color=INK, lw=1)
-    ax.plot([-.1 * L, 1.14 * L], [0, 0], color=WATER, lw=1)
-
-    levels = [-1.5 * T, -1.95 * T, -2.4 * T]
-    for x, name, y in ((v["Xb"], "Xb", levels[0]), (v["XG"], "XG", levels[1]), (L, "L", levels[2])):
-        pen.guide(x, y, 0)
-        pen.dimension((0, y), (x, y), f"{name} = {v[name]:g} m", name)
-    pen.guide(0, levels[-1], 0)
-    top = max(2.3 * deck, v["Zp"] + .5 * T)
-    pen.guide(v["Xp"], v["Zp"], top)
-    pen.guide(0, 0, top)
-    pen.dimension((0, top), (v["Xp"], top), f"Xp = {v['Xp']:g} m", "Xp")
-    pen.dimension((1.07 * L, 0), (1.07 * L, -T), f"T = {v['T']:g} m", "T", side="left")
-    pen.point(v["Xb"], v["Zb"], "B", "Zb", text=f"B   Zb = {v['Zb']:g} m")
-    pen.point(v["XG"], v["ZG"], "G", "ZG", text=f"G   ZG = {v['ZG']:g} m")
-    pen.point(v["Xp"], v["Zp"], "P", "Zp", side="right", text=f"Zp = {v['Zp']:g} m   P")
-    pen.text(.2 * L, -.5 * T, f"CC = {v['CC']:g}", "CC")
-    pen.text(.77 * L, -.5 * T, f"Cb = {v['Cb']:g}", "Cb")
-    pen.text(.35 * L, top + .75 * T, f"GML = {v['GML']:g} m", "GML", va="bottom")
-    pen.text(.68 * L, top + .75 * T, f"Fn = {v['Fn']:g}   (V = {v['Fn'] * math.sqrt(9.8065 * L):.3g} m/s)", "Fn", va="bottom")
-    ax.set_xlim(min(-.1 * L, v["Xp"] - .1 * L), max(1.2 * L, v["Xp"] + .1 * L))
-    ax.set_ylim(min(-2.5 * T, v["Zp"] - .2 * T), top + 1.25 * T)
-
-
-def _plan(pen, v):
-    ax, L, B = pen.ax, v["L"], v["B"]
-    x, y = _both_ends(v["Cf"], L, .25)
-    ax.fill(np.concatenate([x, x[::-1]]), B / 2 * np.concatenate([y, -y[::-1]]), fc=HULL, ec=INK, lw=1.3)
-    ax.plot([-.03 * L, 1.03 * L], [0, 0], color=AXIS, lw=.7, ls="-.")
-    pen.dimension((.5 * L, -B / 2), (.5 * L, B / 2), "", "B", side="left")
-    pen.text(.52 * L, .22 * B, f"B = {B:g} m", "B", ha="left")
-    pen.text(.22 * L, .22 * B, f"Cf = {v['Cf']:g}", "Cf")
-    if v["YG"]:
-        pen.point(v["XG"], v["YG"], "G", "YG", side="right", text=f"YG = {v['YG']:g} m   G")
-    if v["Yp"]:
-        pen.point(v["Xp"], v["Yp"], "P", "Yp", text=f"P   Yp = {v['Yp']:g} m")
-    arrow = dict(arrowstyle="-|>", color=WATER, lw=1.4)
-    for tail, head, label in ((1.22, 1.07, "180°\nmar de proa"), (-.22, -.07, "0°\nmar de popa")):
-        ax.annotate("", (head * L, 0), (tail * L, 0), arrowprops=arrow)
-        pen.text((tail + head) / 2 * L, -.16 * B, label, color=QUIET, va="top")
-    if v["Dir"] >= 0:
-        # the waves travel towards (cos, sin), with y positive to port: at 90° they come from starboard
-        c, s = math.cos(math.radians(v["Dir"])), math.sin(math.radians(v["Dir"]))
-        if abs(s) > .05:
-            tip, tail = (.5 * L, -.7 * s * B), ((.5 - .2 * c) * L, -1.15 * s * B)
-            ax.annotate("", tip, tail, arrowprops={**arrow, "color": ACTIVE})
-            pen.text(*tail, f"  Dir = {v['Dir']:g}°  ", "Dir", color=ACTIVE, ha="right" if c > 0 else "left")
-    ax.set_xlim(-.3 * L, 1.3 * L)
-    ax.set_ylim(-1.3 * B, (1.3 if v["Dir"] > 180 else .75) * B)
-
-
-def _section(pen, v):
-    ax, B, T = pen.ax, v["B"], v["T"]
-    deck, (y, z) = .75 * T, _curve(v["Cm"])
-    y, z = B / 2 * np.concatenate([-y[::-1], y]), -T * np.concatenate([z[::-1], z])
-    ax.fill(y, z, color=HULL, lw=0)
-    ax.fill([-B / 2, B / 2, B / 2, -B / 2], [0, 0, deck, deck], color=TOP, lw=0)
-    ax.plot([-B / 2, *y, B / 2, -B / 2], [deck, *z, deck, deck], color=INK, lw=1.3)
-    ax.plot([-.7 * B, .7 * B], [0, 0], color=WATER, lw=1)
-    M = v["ZG"] + v["GMT"]
-    pen.point(v["YG"], v["ZG"], "G", "ZG", side="right")
-    pen.point(0, v["Zb"], "B", "Zb", side="right")
-    pen.point(v["YG"], M, "M", "GMT", side="left")
-    pen.text(.2 * B, -.75 * T, f"Cm = {v['Cm']:g}", "Cm")
-    top = max(deck, M + .15 * T)
-    pen.text(0, top + .05 * T, f"GMT = {v['GMT']:g} m", "GMT", va="bottom")
-    ax.set_xlim(-.75 * B, .75 * B)
-    ax.set_ylim(-1.15 * T, top + .35 * T)
-    ax.set_aspect("equal")
+    def _waves(self):
+        """Headings: the waves travel towards 0 deg = bow, 180 deg = stern, 90 deg = port."""
+        v = self.ship.v
+        L, B = v["L"], v["B"]
+        main = v["Dir"]
+        for angle, end, text in ((180, 1, tr("180° head seas")), (0, -1, tr("0° following seas"))):
+            if main >= 0 and abs((main - angle + 180) % 360 - 180) < 25:
+                continue                                    # the arrow of the main direction is there
+            x = (1.32 if end > 0 else -.32) * L if end == self.end else (1.2 if end > 0 else -.2) * L
+            tail, head = [x, 0, 0], [x - end * .12 * L, 0, 0]
+            p, q = self.project([tail, head])
+            self.extent += [tail]
+            self.ax.annotate("", q, p, zorder=9, arrowprops=dict(arrowstyle="-|>", color=WAVE, lw=2.2, mutation_scale=14))
+            self._text(p, text, WAVE, "normal", va="top" if end == self.end else "bottom")
+        if v["Dir"] >= 0:
+            a = math.radians(v["Dir"])
+            way = np.array([math.cos(a), math.sin(a), 0])
+            head = np.array([.5 * L, 0, 0]) - way * (.62 * L * abs(way[0]) + 1.1 * B * abs(way[1]))
+            tail = head - .16 * L * way
+            p, q = self.project([tail, head])
+            self.extent += [tail]
+            self.ax.annotate("", q, p, zorder=9.5, arrowprops=dict(
+                arrowstyle="-|>", color=ACTIVE, lw=2.6, mutation_scale=16))
+            self._text(p, f"Dir = {v['Dir']:g}°", ACTIVE, "bold")

@@ -6,10 +6,12 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from lang import tr
+
 ################################################################################################
 #                                     CONSTANTS                                                #
 ################################################################################################
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 RHO = 1025.0    # fluid density [kg/m3]
 GRAV = 9.8065   # gravity acceleration [m/s2]
@@ -64,7 +66,7 @@ LIMITS = {"L/B": (2.36, 10.0), "B/T": (1.59, 9.04), "Cb": (0.33, 0.89), "Cf": (0
 
 
 class SpraiError(Exception):
-    """Error with a message that can be shown to the user (in Spanish)."""
+    """Error with a message that can be shown to the user."""
 
 
 ################################################################################################
@@ -76,10 +78,11 @@ class Ships:
     def __init__(self, table):
         table = np.atleast_2d(np.asarray(table, dtype=float))
         if table.size == 0:
-            raise SpraiError("No hay ningún buque que calcular.")
+            raise SpraiError(tr("There are no ships to compute."))
         if table.shape[1] != len(COLUMNS):
-            raise SpraiError(f"Se esperaban {len(COLUMNS)} columnas y hay {table.shape[1]}. "
-                             "El orden es: " + ", ".join(COLUMNS))
+            raise SpraiError(tr("{n} columns were expected and there are {m}. The order is: {names}",
+                                n=len(COLUMNS), m=table.shape[1],
+                                names=", ".join(COLUMNS)))
         self.table = table
         for i, name in enumerate(COLUMNS):
             setattr(self, name, table[:, i])
@@ -95,20 +98,20 @@ class Ships:
 
     def _check(self):
         for i, row in enumerate(self.table):
-            where = f"Buque {i + 1}: "
+            where = tr("Ship {n}: ", n=i + 1)
             if not np.all(np.isfinite(row)):
                 bad = [c for c, v in zip(COLUMNS, row) if not np.isfinite(v)]
-                raise SpraiError(where + "falta un valor numérico en " + ", ".join(bad))
+                raise SpraiError(where + tr("a number is missing in {names}", names=", ".join(bad)))
             for name in ("L", "B", "T", "Cb", "Tp"):
                 if getattr(self, name)[i] <= 0:
-                    raise SpraiError(where + f"{name} debe ser mayor que cero.")
+                    raise SpraiError(where + tr("{name} must be greater than zero.", name=name))
             if self.Fn[i] < 0 or self.Hs[i] < 0:
-                raise SpraiError(where + "Fn y Hs no pueden ser negativos.")
+                raise SpraiError(where + tr("Fn and Hs cannot be negative."))
             if self.Mod[i] not in SPECTRA:
-                raise SpraiError(where + "Mod debe ser 1 (Pierson-Moskowitz) o 2 (JONSWAP).")
+                raise SpraiError(where + tr("Mod must be 1 (Pierson-Moskowitz) or 2 (JONSWAP)."))
 
     def warnings(self, limits=None):
-        """Ship parameters outside the training range, as a list of messages."""
+        """Ship parameters outside the training range, as a list of messages [text, values]."""
         limits = limits or LIMITS
         out = []
         for i in range(len(self)):
@@ -118,24 +121,25 @@ class Ships:
                 values["Fn"] = self.Fn[i]
             for name, value in values.items():
                 if name in limits and not limits[name][0] <= value <= limits[name][1]:
-                    out.append(f"Buque {i + 1}: {name} = {value:.3g} está fuera del rango de "
-                               f"entrenamiento ({limits[name][0]:g} a {limits[name][1]:g}).")
+                    out.append(["Ship {n}: {name} = {value:.3g} is outside the training range ({low:g} to {high:g}).",
+                                dict(n=i + 1, name=name, value=float(value),
+                                     low=float(limits[name][0]), high=float(limits[name][1]))])
             if self.Xb[i] < 0:
-                out.append(f"Buque {i + 1}: Xb es negativo. Se mide desde popa, no desde la "
-                           "sección media.")
+                out.append(["Ship {n}: Xb is negative. It is measured from the stern, not from midship.",
+                            dict(n=i + 1)])
         return out
 
 
 def read_inputs(path):
     """Read the ship file. Accepts comma, or semicolon with decimal comma (Spanish Excel)."""
     if not os.path.isfile(path):
-        raise SpraiError(f"No existe el fichero de buques: {path}")
+        raise SpraiError(tr("The ship file does not exist: {path}", path=path))
     with open(path, newline="", encoding="utf-8-sig") as f:
         text = f.read()
     delimiter = ";" if ";" in text.split("\n", 1)[0] else ","
     rows = [r for r in csv.reader(text.splitlines(), delimiter=delimiter) if any(c.strip() for c in r)]
     if len(rows) < 2:
-        raise SpraiError("El fichero de buques no contiene datos.")
+        raise SpraiError(tr("The ship file has no data."))
     header = [h.strip().lower() for h in rows[0]]
     order = list(range(len(COLUMNS)))
     if sorted(header) == sorted(c.lower() for c in COLUMNS):
@@ -143,11 +147,13 @@ def read_inputs(path):
     table = []
     for n, row in enumerate(rows[1:]):
         if len(row) != len(COLUMNS):
-            raise SpraiError(f"Buque {n + 1}: se esperaban {len(COLUMNS)} columnas y hay {len(row)}.")
+            raise SpraiError(tr("Ship {n}: {m} columns were expected and there are {k}.",
+                                n=n + 1, m=len(COLUMNS), k=len(row)))
         try:
             values = [float(c.replace(",", ".") if delimiter == ";" else c) for c in row]
         except ValueError as e:
-            raise SpraiError(f"Buque {n + 1}: hay un valor que no es un número ({e}).") from None
+            raise SpraiError(tr("Ship {n}: there is a value that is not a number ({error}).",
+                                n=n + 1, error=e)) from None
         table.append([values[k] for k in order])
     return Ships(table)
 

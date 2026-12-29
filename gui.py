@@ -1,4 +1,4 @@
-"""Graphic interface of SPRAI (texts in Spanish)."""
+"""Graphic interface of SPRAI."""
 import csv
 import os
 import sys
@@ -16,6 +16,7 @@ import main as program
 import predict as prd
 import save as sv
 import seakeeping as sk
+from lang import LANGUAGES, language, message, set_language, tr
 
 # colour, line and marker of each heading: always the same, whatever headings are shown
 STYLES = [("#257de0", "-", "o"), ("#f47230", "--", "s"), ("#00b894", "-", "^"), ("#f2a600", "--", "D"),
@@ -23,30 +24,37 @@ STYLES = [("#257de0", "-", "o"), ("#f47230", "--", "s"), ("#00b894", "-", "^"), 
 INK, QUIET, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
 
 FIELDS = {
-    "L": "Eslora en la flotación [m]", "B": "Manga en la flotación [m]", "T": "Calado [m]",
-    "Cb": "Coeficiente de bloque", "Cf": "Coeficiente de la flotación",
-    "Cm": "Coeficiente de la maestra", "CC": "Coeficiente del plano de crujía",
-    "Xb": "Centro de carena, X desde popa [m]", "Zb": "Centro de carena, Z desde la flotación [m]",
-    "XG": "Centro de gravedad, X desde popa [m]", "YG": "Centro de gravedad, Y [m]",
-    "ZG": "Centro de gravedad, Z desde la flotación [m]",
-    "GMT": "Altura metacéntrica transversal [m]", "GML": "Altura metacéntrica longitudinal [m]",
-    "Fn": "Número de Froude (0 = parado)", "beta": "Rumbo (no se usa: se calculan los siete)",
-    "Mod": "Espectro: 1 Pierson-Moskowitz, 2 JONSWAP",
-    "Dir": "Dirección principal del oleaje [°] (-1 = sin dispersión)",
-    "Tp": "Periodo de pico [s]", "Hs": "Altura significativa [m]",
-    "Xp": "Punto de cálculo, X desde popa [m]", "Yp": "Punto de cálculo, Y [m]",
-    "Zp": "Punto de cálculo, Z desde la flotación [m]"}
+    "L": "Length at the waterline [m]",
+    "B": "Breadth at the waterline [m]",
+    "T": "Draught [m]",
+    "Cb": "Block coefficient",
+    "Cf": "Waterplane coefficient",
+    "Cm": "Midship section coefficient",
+    "CC": "Centreline plane coefficient",
+    "Xb": "Centre of buoyancy, X from the stern [m]",
+    "Zb": "Centre of buoyancy, Z from the waterline [m]",
+    "XG": "Centre of gravity, X from the stern [m]",
+    "YG": "Centre of gravity, Y [m]",
+    "ZG": "Centre of gravity, Z from the waterline [m]",
+    "GMT": "Transverse metacentric height [m]",
+    "GML": "Longitudinal metacentric height [m]",
+    "Fn": "Froude number (0 = no speed)",
+    "beta": "Heading (not used: the seven headings are computed)",
+    "Mod": "Spectrum: 1 Pierson-Moskowitz, 2 JONSWAP",
+    "Dir": "Main wave direction [°] (-1 = no spreading)",
+    "Tp": "Peak period [s]",
+    "Hs": "Significant wave height [m]",
+    "Xp": "Calculation point, X from the stern [m]",
+    "Yp": "Calculation point, Y [m]",
+    "Zp": "Calculation point, Z from the waterline [m]"}
 EXAMPLE = [175, 25.4, 9.5, .572, .711, .97, .9, 84.98, -4.2, 84.98, 0, 0, 1, 220, 0, 180, 1, -1, 10, 3,
            84.98, 0, 0]
 
-_DOFS = ["Avance (surge)", "Desvío (sway)", "Arfada (heave)", "Balance (roll)", "Cabeceo (pitch)",
-         "Guiñada (yaw)"]
-_FORCES = ["Fuerza X", "Fuerza Y", "Fuerza Z", "Momento X", "Momento Y", "Momento Z"]
-FORMATS = {"csv": "CSV (tablas de SPRAI)", "wamit": "WAMIT (.1, .3, .4 y .hst)",
-           "hydrostar": "HydroStar (texto para ARIANE)"}
+_DOFS = ["Surge", "Sway", "Heave", "Roll", "Pitch", "Yaw"]
+_FORCES = ["Force X", "Force Y", "Force Z", "Moment X", "Moment Y", "Moment Z"]
+FORMATS = {"csv": "CSV (SPRAI tables)", "wamit": "WAMIT (.1, .3, .4 and .hst)",
+           "hydrostar": "HydroStar (text for ARIANE)"}
 _TERMS = [t[0] + "," + t[1] for t in cm.TERMS]
-
-
 SEA_STATE = ["Mod", "Dir", "Tp", "Hs"]
 
 
@@ -59,13 +67,22 @@ def _column_unit(name):
 
 
 def _short(name):
-    return name.split(" (")[0].lower()
+    return tr(name).split(" (")[0].lower()
 
 
 # six motions, six loads, and the terms of the matrices in the order of their rows
-_SIX = [("Los 6 movimientos", range(6))]
-_SIX_LOADS = [("Las 3 fuerzas y los 3 momentos", range(6))]
-_SIX_TERMS = [(f"Filas {a} y {b}: {_short(_DOFS[a - 1])} y {_short(_DOFS[b - 1])}", range(k, k + 6)) for a, b, k in ((1, 2, 0), (3, 4, 6), (5, 6, 12))]
+_SIX = [(("The 6 motions", None), range(6))]
+_SIX_LOADS = [(("The 3 forces and the 3 moments", None), range(6))]
+_SIX_TERMS = [(("Rows {a} and {b}: {x} and {y}", (a, b)), range(k, k + 6))
+              for a, b, k in ((1, 2, 0), (3, 4, 6), (5, 6, 12))]
+
+
+def _group_name(name):
+    text, rows = name
+    if rows is None:
+        return tr(text)
+    a, b = rows
+    return tr(text, a=a, b=b, x=_short(_DOFS[a - 1]), y=_short(_DOFS[b - 1]))
 
 
 def _unit(i, linear, angular):
@@ -80,15 +97,15 @@ def _matrix_unit(k, base):
 # name -> (components, function(results, ship, component) -> [heading, frequency], unit(component))
 CURVES = {
     "RAO": (_DOFS, lambda r, s, k: np.abs(r.rao[s, :, :, k]), lambda k: _unit(k, "m/m", "rad/m")),
-    "Fase de la RAO": (_DOFS, lambda r, s, k: np.degrees(np.angle(r.rao[s, :, :, k])), lambda k: "°"),
-    "Espectro de respuesta": (_DOFS, lambda r, s, k: np.abs(r.rao[s, :, :, k]) ** 2 * r.Sw[s],
+    "RAO phase": (_DOFS, lambda r, s, k: np.degrees(np.angle(r.rao[s, :, :, k])), lambda k: "°"),
+    "Response spectrum": (_DOFS, lambda r, s, k: np.abs(r.rao[s, :, :, k]) ** 2 * r.Sw[s],
                               lambda k: _unit(k, "m²·s", "rad²·s")),
-    "Espectro de oleaje": (["Oleaje"], lambda r, s, k: r.Sw[s], lambda k: "m²·s"),
-    "Fuerzas de excitación": (_FORCES, lambda r, s, k: np.abs(r.F[s, :, :, k]),
+    "Wave spectrum": (["Waves"], lambda r, s, k: r.Sw[s], lambda k: "m²·s"),
+    "Excitation loads": (_FORCES, lambda r, s, k: np.abs(r.F[s, :, :, k]),
                               lambda k: _unit(k, "N/m", "N·m/m")),
-    "Fase de las fuerzas": (_FORCES, lambda r, s, k: np.degrees(np.angle(r.F[s, :, :, k])), lambda k: "°"),
-    "Masa añadida": (_TERMS, lambda r, s, k: _term(r.A, s, k), lambda k: _matrix_unit(k, "kg")),
-    "Amortiguamiento": (_TERMS, lambda r, s, k: _term(r.D, s, k), lambda k: _matrix_unit(k, "kg/s")),
+    "Phase of the loads": (_FORCES, lambda r, s, k: np.degrees(np.angle(r.F[s, :, :, k])), lambda k: "°"),
+    "Added mass": (_TERMS, lambda r, s, k: _term(r.A, s, k), lambda k: _matrix_unit(k, "kg")),
+    "Damping": (_TERMS, lambda r, s, k: _term(r.D, s, k), lambda k: _matrix_unit(k, "kg/s")),
 }
 
 
@@ -98,28 +115,28 @@ def _term(M, s, k):
 
 
 # window of results -> (magnitudes, groups of six components)
-VIEWS = {"Movimientos": (["RAO", "Fase de la RAO", "Espectro de respuesta"], _SIX),
-         "Fuerzas de excitación": (["Fuerzas de excitación", "Fase de las fuerzas"], _SIX_LOADS),
-         "Masa añadida": (["Masa añadida"], _SIX_TERMS),
-         "Amortiguamiento": (["Amortiguamiento"], _SIX_TERMS),
-         "Oleaje": (["Espectro de oleaje"], [])}
+VIEWS = {"Motions": (["RAO", "RAO phase", "Response spectrum"], _SIX),
+         "Excitation loads": (["Excitation loads", "Phase of the loads"], _SIX_LOADS),
+         "Added mass": (["Added mass"], _SIX_TERMS),
+         "Damping": (["Damping"], _SIX_TERMS),
+         "Waves": (["Wave spectrum"], [])}
 
 
 def summary(r, s):
     """Rows of the table of seakeeping magnitudes: (name, unit, values by heading)."""
     rows = []
-    for title, data, lin, ang in (("Movimiento significativo", r.mov_sig, "m", "rad"),
-                                  ("Movimiento máximo en 3 h", r.mov_max, "m", "rad"),
-                                  ("Aceleración RMS", r.acc_rms, "m/s²", "rad/s²")):
+    for title, data, lin, ang in ((tr("Significant motion"), r.mov_sig, "m", "rad"),
+                                  (tr("Maximum motion in 3 h"), r.mov_max, "m", "rad"),
+                                  (tr("RMS acceleration"), r.acc_rms, "m/s²", "rad/s²")):
         rows += [(f"{title}: {_short(d)}", _unit(i, lin, ang), data[s, :, i]) for i, d in enumerate(_DOFS)]
-    rows += [("Magnitud subjetiva (SM)", "", r.sm[s]),
-             ("Índice de mareo (MSI) a las 2 h", "%", r.msi[s])]
+    rows += [(tr("Subjective magnitude (SM)"), "", r.sm[s]),
+             (tr("Motion sickness incidence (MSI) after 2 h"), "%", r.msi[s])]
     for e in r.events:
         if e["ship"] == s:
-            name = f"{sk.EVENTS[e['kind']][0]} en X = {e['x']:g} m"
-            rows += [(f"{name}: probabilidad", "%", 100 * np.array(e["probability"])),
-                     (f"{name}: sucesos", "1/h", e["per_hour"])]
-    return rows + [("Energía del oleaje considerada", "%", 100 * r.energy[s])]
+            name = tr("{event} at X = {x:g} m", event=tr(sk.EVENTS[e['kind']][0]), x=e['x'])
+            rows += [(f"{name}: {tr('probability')}", "%", 100 * np.array(e["probability"])),
+                     (f"{name}: {tr('events')}", "1/h", e["per_hour"])]
+    return rows + [(tr("Wave energy considered"), "%", 100 * r.energy[s])]
 
 
 def fill_summary(table, r, s):
@@ -132,7 +149,7 @@ def fill_summary(table, r, s):
 
 
 def _summary_table():
-    t = _table(0, ["Magnitud", "Unidad"] + [f"{a}°" for a in cm.ANGLES])
+    t = _table(0, [tr("Quantity"), tr("Unit")] + [f"{a}°" for a in cm.ANGLES])
     t.verticalHeader().hide()
     return t
 
@@ -156,17 +173,54 @@ class Window(W.QMainWindow):
         super().__init__()
         self.settings = settings or QtCore.QSettings("SPRAI", "SPRAI")
         self.results = None
-        self.setWindowTitle(f"SPRAI {cm.VERSION} · Comportamiento en la mar")
-        self.resize(1180, 760)
-        self.tabs = W.QTabWidget()
-        self.tabs.addTab(self._networks_tab(), "1. Redes")
-        self.tabs.addTab(self._ships_tab(), "2. Buque y mar")
-        self.tabs.addTab(self._results_tab(), "3. Resultados")
-        self.setCentralWidget(self.tabs)
+        self.resize(1180, 800)
+        set_language(self.settings.value("language", "en"))
+        self._build()
         self.set_ships([EXAMPLE])
         folder = self.settings.value("pesos", "")
         if folder and os.path.isdir(folder):
             self.set_folder(folder)
+
+    def _build(self):
+        """All the widgets, in the current language."""
+        self.setWindowTitle(f"SPRAI {cm.VERSION} · {tr('Seakeeping')}")
+        self.tabs = W.QTabWidget()
+        self.tabs.addTab(self._networks_tab(), "1. " + tr("Networks"))
+        self.tabs.addTab(self._ships_tab(), "2. " + tr("Ship and sea"))
+        self.tabs.addTab(self._results_tab(), "3. " + tr("Results"))
+        other = "es" if language() == "en" else "en"
+        self.language_button = _button(LANGUAGES[other], lambda: self.change_language(other))
+        self.tabs.setCornerWidget(self.language_button)
+        self.setCentralWidget(self.tabs)
+
+    def change_language(self, code):
+        """Build the window again in other language, keeping the data and what is shown."""
+        rows = [list(self._values(n).values()) for n in range(self.ship_table.rowCount())]
+        events, same_sea = self.ship_events, self.same_sea.isChecked()
+        row, column = self._row(), max(self.ship_table.currentColumn(), 0)
+        folder, camera = self.folder.text(), (self.view.azimuth, self.view.elevation, self.view.zoom)
+        tab, shown = self.tabs.currentIndex(), [w.currentIndex() for w in (self.ship, self.views, self.kind, self.part)]
+        checks = [c.isChecked() for c in self.headings + [self.as_table]]
+        set_language(code)
+        self.settings.setValue("language", code)
+        self._build()
+
+        self.set_ships(rows)
+        self.ship_events = events
+        self.same_sea.setChecked(same_sea)
+        self.view.azimuth, self.view.elevation, self.view.zoom = camera
+        self.ship_table.setCurrentCell(row, column)
+        self._show_ship(row)
+        self._sketch(cm.COLUMNS[column])
+        if folder:
+            self.set_folder(folder)
+        if self.results is not None:
+            self.show_results(self.results, shown[0])
+        for widget, index in zip((self.views, self.kind, self.part), shown[1:]):
+            widget.setCurrentIndex(index)
+        for check, on in zip(self.headings + [self.as_table], checks):
+            check.setChecked(on)
+        self.tabs.setCurrentIndex(tab)
 
     ## messages ----------------------------------------------------------------------------------
     def error(self, text):
@@ -180,7 +234,7 @@ class Window(W.QMainWindow):
         except (cm.SpraiError, OSError) as e:
             message = str(e)
         except Exception:
-            message = "Error inesperado:\n\n" + traceback.format_exc()
+            message = tr("Unexpected error:") + "\n\n" + traceback.format_exc()
         finally:
             W.QApplication.restoreOverrideCursor()
         self.error(message)
@@ -190,26 +244,26 @@ class Window(W.QMainWindow):
     def _networks_tab(self):
         page, box = W.QWidget(), W.QVBoxLayout()
         page.setLayout(box)
-        box.addWidget(W.QLabel("Carpeta con los pesos de las redes (.h5). Para mejorar el cálculo, sustituye "
-                               "los ficheros o elige otra carpeta."))
+        box.addWidget(W.QLabel(tr("Folder with the weights of the networks (.h5). To improve the prediction, "
+                                  "replace the files or choose another folder.")))
         line = W.QHBoxLayout()
         self.folder = W.QLineEdit()
-        self.folder.setPlaceholderText("Ruta local o de red")
+        self.folder.setPlaceholderText(tr("Local or network path"))
         self.folder.returnPressed.connect(lambda: self.set_folder(self.folder.text()))
         line.addWidget(self.folder)
-        line.addWidget(_button("Elegir carpeta…", self.choose_folder))
-        line.addWidget(_button("Comprobar", lambda: self.set_folder(self.folder.text())))
-        line.addWidget(_button("Crear redes.json", self.create_config))
+        line.addWidget(_button(tr("Choose folder…"), self.choose_folder))
+        line.addWidget(_button(tr("Check"), lambda: self.set_folder(self.folder.text())))
+        line.addWidget(_button(tr("Create redes.json"), self.create_config))
         box.addLayout(line)
-        self.net_state = W.QLabel("Todavía no hay ninguna carpeta elegida.")
+        self.net_state = W.QLabel(tr("No folder has been chosen yet."))
         box.addWidget(self.net_state)
-        self.net_table = _table(0, ["Uso", "Fichero", "Estado", "Detalle"])
+        self.net_table = _table(0, [tr("Use"), tr("File"), tr("State"), tr("Detail")])
         self.net_table.horizontalHeader().setStretchLastSection(True)
         box.addWidget(self.net_table)
         return page
 
     def choose_folder(self):
-        folder = W.QFileDialog.getExistingDirectory(self, "Carpeta de pesos", self.folder.text())
+        folder = W.QFileDialog.getExistingDirectory(self, tr("Weights folder"), self.folder.text())
         if folder:
             self.set_folder(folder)
 
@@ -219,32 +273,33 @@ class Window(W.QMainWindow):
         states = self.attempt(prd.check_folder, folder)
         self.net_table.setRowCount(0)
         if states is None:
-            self.net_state.setText("La carpeta no se puede usar.")
+            self.net_state.setText(tr("The folder cannot be used."))
             return
         self.settings.setValue("pesos", folder)
         self.net_table.setRowCount(len(states))
         for i, (group, name, state, detail) in enumerate(states):
-            for j, text in enumerate(("Fn = 0" if group == "fn0" else "Fn > 0", name, state, detail)):
+            for j, text in enumerate(("Fn = 0" if group == "fn0" else "Fn > 0", name, tr(state), detail)):
                 self.net_table.setItem(i, j, W.QTableWidgetItem(text))
         self.net_table.resizeColumnsToContents()
         texts = []
         for group, label in (("fn0", "Fn = 0"), ("fn", "Fn > 0")):
             mine = [s for s in states if s[0] == group]
-            good = sum(s[2] == "correcta" for s in mine)
-            texts.append(f"{label}: {good} de {len(mine)} redes correctas"
-                         + ("" if good == len(mine) else " (no se puede calcular)"))
+            good = sum(s[2] == "correct" for s in mine)
+            texts.append(tr("{case}: {n} of {m} networks correct", case=label, n=good, m=len(mine))
+                         + ("" if good == len(mine) else " " + tr("(it cannot compute)")))
         self.net_state.setText("   |   ".join(texts))
 
     def create_config(self):
         folder = self.folder.text()
         if not os.path.isdir(folder):
-            return self.error("Elige antes la carpeta de pesos.")
+            return self.error(tr("Choose the weights folder first."))
         path = os.path.join(folder, prd.CONFIG_NAME)
         if os.path.exists(path):
-            return self.error("La carpeta ya tiene un redes.json. No se ha cambiado.")
+            return self.error(tr("The folder already has a redes.json. It has not been changed."))
         if self.attempt(prd.write_config, folder):
-            W.QMessageBox.information(self, "SPRAI", "Se ha creado redes.json con la configuración actual. "
-                                      "Edítalo solo si cambian los nombres, las entradas o las salidas.")
+            W.QMessageBox.information(self, "SPRAI", tr("redes.json has been created with the current "
+                                                        "configuration. Edit it only if the names, the inputs "
+                                                        "or the outputs change."))
 
     ## 2. ships ----------------------------------------------------------------------------------
     # The table keeps one row per ship with every column of the input file. The columns of the sea
@@ -254,12 +309,17 @@ class Window(W.QMainWindow):
         page.setLayout(box)
         top = W.QHBoxLayout()
         top.addWidget(self._parameters_panel())
-        self.sketch = Figure(facecolor="white", dpi=100, layout="constrained")
+        self.sketch = Figure(facecolor="white", dpi=100)
         self.sketch_canvas = FigureCanvasQTAgg(self.sketch)
-        frame, inner = W.QGroupBox("Buque"), W.QVBoxLayout()
+        self.view, self.grip = drawing.View(self.sketch), None
+        for event in ("button_press_event", "button_release_event", "motion_notify_event", "scroll_event",
+                      "resize_event"):
+            self.sketch_canvas.mpl_connect(event, self._turn)
+        frame, inner = W.QGroupBox(), W.QVBoxLayout()
         frame.setLayout(inner)
         inner.addWidget(self.sketch_canvas, 1)
-        note = W.QLabel("Esquema sin escala, generado con los coeficientes. No es la carena real.")
+        note = W.QLabel(tr("Drag to turn, wheel to zoom, double click to reset. Hull generated from the "
+                           "coefficients; it is not the real one."))
         note.setStyleSheet(f"color: {QUIET}")
         inner.addWidget(note)
         self.sketch_box = frame
@@ -267,15 +327,15 @@ class Window(W.QMainWindow):
         box.addLayout(top, 1)
 
         line = W.QHBoxLayout()
-        for text, action in (("Añadir buque", self.add_ship), ("Quitar buque", self.remove_ship),
-                             ("Importar CSV…", self.import_ships), ("Guardar CSV…", self.export_ships)):
+        for text, action in ((tr("Add ship"), self.add_ship), (tr("Remove ship"), self.remove_ship),
+                             (tr("Import CSV…"), self.import_ships), (tr("Save CSV…"), self.export_ships)):
             line.addWidget(_button(text, action))
         line.addStretch()
         box.addLayout(line)
 
         table = self.ship_table = _table(0, [c + _column_unit(c) for c in cm.COLUMNS], editable=True)
         for i, name in enumerate(cm.COLUMNS):
-            table.horizontalHeaderItem(i).setToolTip(FIELDS[name])
+            table.horizontalHeaderItem(i).setToolTip(tr(FIELDS[name]))
             table.setColumnHidden(i, name not in cm.HULL)
         table.horizontalHeader().setSectionResizeMode(W.QHeaderView.ResizeMode.Stretch)
         table.horizontalHeader().setMinimumSectionSize(48)
@@ -286,7 +346,7 @@ class Window(W.QMainWindow):
 
         line = W.QHBoxLayout()
         line.addStretch()
-        compute = _button("Calcular", self.compute)
+        compute = _button(tr("Compute"), self.compute)
         compute.setDefault(True)
         compute.setMinimumSize(160, 34)
         line.addWidget(compute)
@@ -294,7 +354,7 @@ class Window(W.QMainWindow):
         return page
 
     def _parameters_panel(self):
-        panel, box = W.QGroupBox("Parámetros de cálculo"), W.QVBoxLayout()
+        panel, box = W.QGroupBox(tr("Calculation parameters")), W.QVBoxLayout()
         panel.setLayout(box)
         panel.setFixedWidth(400)
         self.fields = {}                                  # column of the ship table -> editor
@@ -317,40 +377,41 @@ class Window(W.QMainWindow):
                     edit.addItems(list(cm.SPECTRA.values()))
                     edit.activated.connect(lambda i: self._set_parameter("Mod", str(i + 1)))
                 else:
-                    edit = editor(FIELDS[name])
+                    edit = editor(tr(FIELDS[name]))
                     edit.textEdited.connect(lambda text, n=name: self._set_parameter(n, text))
                 self.fields[name] = edit
                 grid.addWidget(W.QLabel(label), k // 2, 2 * (k % 2))
                 grid.addWidget(edit, k // 2, 2 * (k % 2) + 1)
 
-        heading("Mar")
+        heading(tr("Sea"))
         grid = W.QGridLayout()
-        fill(grid, {"Mod": "Espectro", "Dir": "Dirección [°]", "Hs": "Hs [m]", "Tp": "Tp [s]"})
+        fill(grid, {"Mod": tr("Spectrum"), "Dir": tr("Direction [°]"), "Hs": "Hs [m]", "Tp": "Tp [s]"})
         box.addLayout(grid)
-        self.same_sea = W.QCheckBox("La misma mar para todos los buques")
+        self.same_sea = W.QCheckBox(tr("The same sea for all the ships"))
         self.same_sea.clicked.connect(self._share_sea)
         box.addWidget(self.same_sea)
 
-        self.point_title = heading("Punto de cálculo")
+        self.point_title = heading("")
         line = W.QHBoxLayout()
         for name in ("Xp", "Yp", "Zp"):
-            self.fields[name] = editor(FIELDS[name])
+            self.fields[name] = editor(tr(FIELDS[name]))
             self.fields[name].textEdited.connect(lambda text, n=name: self._set_parameter(n, text))
             line.addWidget(W.QLabel(f"{name} [m]"))
             line.addWidget(self.fields[name])
         box.addLayout(line)
 
-        self.event_title = heading("Sucesos")
+        self.event_title = heading("")
         self.event_editors, grid = {}, W.QGridLayout()
-        for j, text in enumerate(("X desde\npopa [m]", "Altura\n[m]", "Velocidad\n[m/s]"), 1):
+        for j, text in enumerate((tr("X from\nstern [m]"), tr("Height\n[m]"), tr("Velocity\n[m/s]")), 1):
             grid.addWidget(W.QLabel(text), 0, j)
         for i, (kind, (label, height)) in enumerate(sk.EVENTS.items(), 1):
-            check = W.QCheckBox(f"{label}\n({height})")
+            height = tr(height)
+            check = W.QCheckBox(f"{tr(label)}\n({height})")
             check.clicked.connect(self._store_events)
-            edits = [editor("Posición donde se estudia, desde popa"),
-                     editor(height.capitalize() + " en esa posición")]
+            edits = [editor(tr("Position studied, from the stern")),
+                     editor(tr("{height} at that position", height=height.capitalize()))]
             if kind == "slam":
-                edits.append(editor("Velocidad relativa a partir de la cual hay impacto"))
+                edits.append(editor(tr("Relative velocity above which there is an impact")))
             grid.addWidget(check, i, 0)
             for j, edit in enumerate(edits, 1):
                 edit.textEdited.connect(lambda _, c=check: (c.setChecked(True), self._store_events()))
@@ -418,9 +479,9 @@ class Window(W.QMainWindow):
             check.setChecked(on)
             for edit, text in zip(edits, texts):
                 edit.setText(text)
-        self.point_title.setText(f"Punto de cálculo del buque {n + 1}")
-        self.event_title.setText(f"Sucesos del buque {n + 1}")
-        self.sketch_box.setTitle(f"Buque {n + 1}")
+        self.point_title.setText(tr("Calculation point of ship {n}", n=n + 1))
+        self.event_title.setText(tr("Events of ship {n}", n=n + 1))
+        self.sketch_box.setTitle(tr("Ship {n}", n=n + 1))
 
     def _sketch(self, active=None):
         """Drawing of the selected ship. While a value is not valid the last drawing is kept."""
@@ -429,7 +490,24 @@ class Window(W.QMainWindow):
             cm.Ships([list(values.values())])
         except (ValueError, cm.SpraiError):
             return
-        drawing.draw_ship(self.sketch, values, active)
+        self.view.show(values, active)
+        self.sketch_canvas.draw_idle()
+
+    def _turn(self, event):
+        """Mouse on the drawing of the ship."""
+        if event.name == "scroll_event":
+            self.view.scale(1.15 ** event.step)
+        elif event.name == "resize_event":
+            self.view.draw()
+        elif event.name == "button_press_event" and event.dblclick:
+            self.view.home()
+        elif event.name == "motion_notify_event" and self.grip:
+            x, y = self.grip
+            self.grip = event.x, event.y
+            self.view.turn(.4 * (x - event.x), .3 * (y - event.y))
+        else:
+            self.grip = (event.x, event.y) if event.name == "button_press_event" else None
+            return
         self.sketch_canvas.draw_idle()
 
     def set_ships(self, table, events=()):
@@ -452,7 +530,7 @@ class Window(W.QMainWindow):
     def _append(self, row, events=None):
         n = self.ship_table.rowCount()
         self.ship_table.insertRow(n)
-        self.ship_table.setVerticalHeaderItem(n, W.QTableWidgetItem(f"Buque {n + 1}"))
+        self.ship_table.setVerticalHeaderItem(n, W.QTableWidgetItem(tr("Ship {n}", n=n + 1)))
         for i, v in enumerate(row):
             self.ship_table.setItem(n, i, W.QTableWidgetItem(v if isinstance(v, str) else f"{v:.10g}"))
         self.ship_events.append(events or self._usual_events(self._values(n)))
@@ -469,7 +547,7 @@ class Window(W.QMainWindow):
             del self.ship_events[n]
             self.ship_table.removeRow(n)
             for i in range(self.ship_table.rowCount()):
-                self.ship_table.setVerticalHeaderItem(i, W.QTableWidgetItem(f"Buque {i + 1}"))
+                self.ship_table.setVerticalHeaderItem(i, W.QTableWidgetItem(tr("Ship {n}", n=i + 1)))
             self._select(min(n, self.ship_table.rowCount() - 1))
 
     def ships(self):
@@ -480,7 +558,7 @@ class Window(W.QMainWindow):
                 try:
                     row.append(_number(text))
                 except ValueError:
-                    raise cm.SpraiError(f"Buque {n + 1}: {name} no es un número.") from None
+                    raise cm.SpraiError(tr("Ship {n}: {name} is not a number.", n=n + 1, name=name)) from None
             table.append(row)
         return cm.Ships(table)
 
@@ -493,19 +571,21 @@ class Window(W.QMainWindow):
                     try:
                         out.append((n, kind, *map(_number, texts)))
                     except ValueError:
-                        raise cm.SpraiError(f"Buque {n + 1}, {sk.EVENTS[kind][0].lower()}: falta un número "
-                                            f"({sk.EVENTS[kind][1]}, posición o velocidad).") from None
+                        raise cm.SpraiError(tr("Ship {n}, {event}: a number is missing ({height}, position or "
+                                               "velocity).",
+                                               n=n + 1, event=tr(sk.EVENTS[kind][0]).lower(),
+                                               height=tr(sk.EVENTS[kind][1]))) from None
         return out
 
     def import_ships(self):
-        path = W.QFileDialog.getOpenFileName(self, "Fichero de buques", "", "CSV (*.csv)")[0]
+        path = W.QFileDialog.getOpenFileName(self, tr("Ship file"), "", "CSV (*.csv)")[0]
         ships = self.attempt(cm.read_inputs, path) if path else None
         if ships:
             self.set_ships(ships.table)
 
     def export_ships(self):
         ships = self.attempt(self.ships)
-        path = W.QFileDialog.getSaveFileName(self, "Guardar buques", "input.csv", "CSV (*.csv)")[0] if ships else ""
+        path = W.QFileDialog.getSaveFileName(self, tr("Save ships"), "input.csv", "CSV (*.csv)")[0] if ships else ""
         if path:
             self.attempt(self._write_ships, path, ships)
 
@@ -517,7 +597,7 @@ class Window(W.QMainWindow):
     def compute(self):
         if not self.folder.text():
             self.tabs.setCurrentIndex(0)
-            return self.error("Elige antes la carpeta de pesos.")
+            return self.error(tr("Choose the weights folder first."))
         r = self.attempt(self._compute)
         if r is not None:
             self.show_results(r, self._row())
@@ -535,10 +615,10 @@ class Window(W.QMainWindow):
         page.setLayout(box)
         left = W.QVBoxLayout()
         self.ship, self.kind, self.part = W.QComboBox(), W.QComboBox(), W.QComboBox()
-        for label, combo in (("Buque", self.ship), ("Magnitud", self.kind), ("Componentes", self.part)):
+        for label, combo in ((tr("Ship"), self.ship), (tr("Quantity"), self.kind), (tr("Components"), self.part)):
             left.addWidget(W.QLabel(label))
             left.addWidget(combo)
-        left.addWidget(W.QLabel("Rumbos (180° = mar de proa)"))
+        left.addWidget(W.QLabel(tr("Headings (180° = head seas)")))
         self.headings = []
         for a, (colour, dash, marker) in zip(cm.ANGLES, STYLES):
             check = W.QCheckBox(f"{a}°")
@@ -548,23 +628,23 @@ class Window(W.QMainWindow):
             check.toggled.connect(self.draw)
             self.headings.append(check)
             left.addWidget(check)
-        self.as_table = W.QCheckBox("Ver los datos en tabla")
+        self.as_table = W.QCheckBox(tr("Show the data in a table"))
         self.as_table.toggled.connect(self.draw)
         left.addSpacing(10)
         left.addWidget(self.as_table)
-        hint = W.QLabel("Doble clic en una gráfica para ampliarla o volver a las seis.")
+        hint = W.QLabel(tr("Double click on a plot to enlarge it or to return to the six."))
         hint.setWordWrap(True)
         left.addWidget(hint)
         left.addStretch()
-        left.addWidget(_button("Guardar resultados…", self.save))
-        left.addWidget(_button("Abrir caso guardado…", self.open_case))
+        left.addWidget(_button(tr("Save results…"), self.save))
+        left.addWidget(_button(tr("Open saved case…"), self.open_case))
         side = W.QWidget()
         side.setLayout(left)
         side.setFixedWidth(230)
         box.addWidget(side)
 
         right = W.QVBoxLayout()
-        self.notice = W.QLabel("Todavía no hay resultados. Calcula un caso o abre uno guardado.")
+        self.notice = W.QLabel(tr("There are no results yet. Compute a case or open a saved one."))
         self.notice.setWordWrap(True)
         self.notice.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         area = W.QScrollArea()
@@ -573,8 +653,8 @@ class Window(W.QMainWindow):
         area.setMaximumHeight(52)
         right.addWidget(area)
         self.views = W.QTabBar()
-        for name in [*VIEWS, "Comportamiento"]:
-            self.views.addTab(name)
+        for name in [*VIEWS, "Seakeeping data"]:
+            self.views.addTab(tr(name))
         right.addWidget(self.views)
         self.figure = Figure(facecolor="white", dpi=100, layout="constrained")
         self.canvas = FigureCanvasQTAgg(self.figure)
@@ -613,11 +693,13 @@ class Window(W.QMainWindow):
 
     def _fill_kinds(self, *_):
         """Magnitudes and components of the chosen window."""
-        kinds, groups = VIEWS.get(self.views.tabText(self.views.currentIndex()), ([], []))
+        kinds, groups = [*VIEWS.values(), ([], [])][self.views.currentIndex()]
+        self.kinds = kinds
         self.parts = [list(components) for _, components in groups]
         names = CURVES[kinds[0]][0] if kinds else []
         self.parts += [[k] for k in range(len(names))]
-        for combo, texts in ((self.kind, kinds), (self.part, [name for name, _ in groups] + names)):
+        for combo, texts in ((self.kind, [tr(k) for k in kinds]),
+                             (self.part, [_group_name(name) for name, _ in groups] + [tr(n) for n in names])):
             combo.blockSignals(True)
             combo.clear()
             combo.addItems(texts)
@@ -629,18 +711,19 @@ class Window(W.QMainWindow):
         self.results = r
         self.ship.blockSignals(True)
         self.ship.clear()
-        self.ship.addItems([f"Buque {i + 1}  (L = {L:g} m, Fn = {fn:g})"
+        self.ship.addItems([tr('Ship {n}', n=i + 1) + f"  (L = {L:g} m, Fn = {fn:g})"
                             for i, (L, fn) in enumerate(zip(r.ships.L, r.ships.Fn))])
         self.ship.setCurrentIndex(ship)
         self.ship.blockSignals(False)
-        self.notice.setText("\n".join("⚠ " + w for w in r.warnings) or f"Calculado el {r.date}, sin avisos.")
+        self.notice.setText("\n".join("⚠ " + message(w) for w in r.warnings)
+                            or tr("Computed on {date}, without warnings.", date=r.date))
         self.tabs.setCurrentIndex(2)
         self.draw()
 
     def draw(self, *_):
         self.figure.clear()
         self.lines = []                                   # (axes, line)
-        r, s, name = self.results, self.ship.currentIndex(), self.kind.currentText()
+        r, s, name = self.results, self.ship.currentIndex(), self.kinds[self.kind.currentIndex()] if self.kinds else ""
         self.stack.setCurrentIndex(1 if self.as_table.isChecked() and name else 0 if name else 2)
         self.as_table.setEnabled(bool(name))
         if r is None or s < 0:
@@ -651,7 +734,7 @@ class Window(W.QMainWindow):
             return
         names, function, unit = CURVES[name]
         shown = self.parts[self.part.currentIndex()]
-        curves = [(f"{names[k]} [{unit(k)}]", function(r, s, k)) for k in shown]
+        curves = [(f"{tr(names[k])} [{unit(k)}]", function(r, s, k)) for k in shown]
         self._fill_data(r.w[s], curves)
         many = len(shown) > 1
         axes = self.figure.subplots(2 if many else 1, 3 if many else 1, squeeze=False, sharex=True).flat
@@ -671,12 +754,12 @@ class Window(W.QMainWindow):
             ax.yaxis.get_offset_text().set(color=QUIET, fontsize=8)
             ax.yaxis.set_offset_position("right" if many else "left")
             if ax.get_subplotspec().is_last_row():
-                ax.set_xlabel("Frecuencia de la ola [rad/s]", color=QUIET, fontsize=8 if many else 9)
+                ax.set_xlabel(tr("Wave frequency [rad/s]"), color=QUIET, fontsize=8 if many else 9)
             for side in ("top", "right"):
                 ax.spines[side].set_visible(False)
             for side in ("left", "bottom"):
                 ax.spines[side].set_color(AXIS)
-        self.figure.suptitle(f"{name} · {self.ship.currentText()}", x=.01, ha="left", color=INK, fontsize=11)
+        self.figure.suptitle(f"{tr(name)} · {self.ship.currentText()}", x=.01, ha="left", color=INK, fontsize=11)
         if self.lines:
             first = [line for ax, line in self.lines if ax is self.lines[0][0]]
             self.figure.legend(handles=first, loc="outside lower center", ncols=len(first), frameon=False,
@@ -702,7 +785,8 @@ class Window(W.QMainWindow):
         if best is None or best[0] > 15:
             return W.QToolTip.hideText()
         x, y = (v[best[2]] for v in best[1].get_data())
-        W.QToolTip.showText(QtGui.QCursor.pos(), f"Rumbo {best[1].get_label()}\n{x:.4g} rad/s\n{y:.4g}", self.canvas)
+        W.QToolTip.showText(QtGui.QCursor.pos(), f"{tr('Heading')} {best[1].get_label()}\n{x:.4g} "
+                                                  "rad/s\n{y:.4g}", self.canvas)
 
     def _fill_data(self, w, curves):
         t = self.data_table
@@ -712,24 +796,24 @@ class Window(W.QMainWindow):
         t.setHorizontalHeaderLabels(["ω [rad/s]"] + [f"{title}\n{a}°" for title, _ in curves for a in cm.ANGLES])
         for f in range(cm.NFREQS):
             for j, v in enumerate([w[f]] + [v for _, values in curves for v in values[:, f]]):
-                t.setItem(f, j, W.QTableWidgetItem(f"{v:.5g}" if np.isfinite(v) else "no válido"))
+                t.setItem(f, j, W.QTableWidgetItem(f"{v:.5g}" if np.isfinite(v) else tr("not valid")))
         t.resizeColumnsToContents()
 
     def ask_formats(self):
         """Formats chosen by the user, or None if the dialog is cancelled."""
         dialog, box = W.QDialog(self), W.QVBoxLayout()
-        dialog.setWindowTitle("Guardar resultados")
+        dialog.setWindowTitle(tr("Save results"))
         dialog.setLayout(box)
-        box.addWidget(W.QLabel("Formatos que se guardan:"))
+        box.addWidget(W.QLabel(tr("Formats to save:")))
         saved, checks = self.settings.value("formatos", "csv").split("-"), {}
         for name, text in FORMATS.items():
-            checks[name] = W.QCheckBox(text)
+            checks[name] = W.QCheckBox(tr(text))
             checks[name].setChecked(name in saved)
             box.addWidget(checks[name])
-        box.addWidget(W.QLabel("Siempre se guarda además caso.npz, para volver a abrir el cálculo en SPRAI."))
+        box.addWidget(W.QLabel(tr("case.npz is always saved too, to open the case again in SPRAI.")))
         buttons = W.QDialogButtonBox()
-        buttons.addButton("Elegir carpeta…", W.QDialogButtonBox.ButtonRole.AcceptRole)
-        buttons.addButton("Cancelar", W.QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.addButton(tr("Choose folder…"), W.QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton(tr("Cancel"), W.QDialogButtonBox.ButtonRole.RejectRole)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         box.addWidget(buttons)
@@ -742,20 +826,20 @@ class Window(W.QMainWindow):
 
     def save(self):
         if self.results is None:
-            return self.error("Todavía no hay resultados que guardar.")
+            return self.error(tr("There are no results to save yet."))
         formats = self.ask_formats()
         if formats is None:
             return
-        parent = W.QFileDialog.getExistingDirectory(self, "Carpeta donde guardar los resultados",
+        parent = W.QFileDialog.getExistingDirectory(self, tr("Folder where the results will be saved"),
                                                     self.settings.value("salida", ""))
         folder = self.attempt(sv.save_all, self.results, parent, None, formats) if parent else None
         if folder:
             self.settings.setValue("salida", parent)
-            W.QMessageBox.information(self, "SPRAI", f"Resultados guardados en:\n{folder}")
+            W.QMessageBox.information(self, "SPRAI", tr("Results saved in") + f":\n{folder}")
 
     def open_case(self):
-        path = W.QFileDialog.getOpenFileName(self, "Caso guardado", self.settings.value("salida", ""),
-                                             "Caso de SPRAI (*.npz)")[0]
+        path = W.QFileDialog.getOpenFileName(self, tr("Saved case"), self.settings.value("salida", ""),
+                                             tr("SPRAI case") + " (*.npz)")[0]
         r = self.attempt(sv.load_case, path) if path else None
         if r is not None:
             self.set_ships(r.ships.table, r.events)

@@ -4,6 +4,7 @@ import math
 import numpy as np
 
 import common as cm
+from lang import tr
 
 ################################################################################################
 #                                  CHANGE OF REFERENCE POINT                                   #
@@ -97,8 +98,8 @@ def compute_raos(r):
     try:
         X[r.valid] = np.linalg.solve(system[r.valid], F[r.valid][..., None])[..., 0]
     except np.linalg.LinAlgError:
-        raise cm.SpraiError("La ecuación del movimiento no tiene solución para estos datos. "
-                            "Revisa el buque y las redes.") from None
+        raise cm.SpraiError(tr("The equation of motion has no solution for these data. Check the ship and the "
+                               "networks.")) from None
     r.rao = translate_raos(p["cb"][:, None, None], p["p"][:, None, None], X)
     return r
 
@@ -152,8 +153,9 @@ def spectral_moments(r):
     for s in range(len(r.ships)):
         low = [f"{a}° ({100 * e:.0f} %)" for a, e in zip(cm.ANGLES, r.energy[s]) if e < 0.95]
         if low:
-            r.warnings.append(f"Buque {s + 1}: en estos rumbos solo se integra parte de la energía del "
-                              "oleaje, y los movimientos quedan por debajo de lo real: " + ", ".join(low) + ".")
+            r.warnings.append(["Ship {n}: only part of the wave energy is integrated at these headings, and the "
+                               "motions are below the real ones: {headings}.",
+                               dict(n=s + 1, headings=", ".join(low))])
     return r
 
 
@@ -224,8 +226,8 @@ def propeller_emergence(m0, depth):
 
 
 # name -> (label, meaning of "height")
-EVENTS = {"deck": ("Embarque de agua", "francobordo"), "slam": ("Slamming", "calado"),
-          "prop": ("Emersión de la hélice", "inmersión")}
+EVENTS = {"deck": ("Deck wetness", "freeboard"), "slam": ("Slamming", "draught"),
+          "prop": ("Propeller emergence", "immersion")}
 
 
 def relative_moments(r, s, x):
@@ -245,7 +247,8 @@ def relative_moments(r, s, x):
 def add_event(r, s, kind, x, height, velocity=0.0):
     """Probability per wave encounter and events per hour, by heading. Stored in r.events."""
     if height <= 0:
-        raise cm.SpraiError(f"{EVENTS[kind][0]}: {EVENTS[kind][1]} debe ser mayor que cero.")
+        raise cm.SpraiError(tr("{event}: {height} must be greater than zero.", event=tr(EVENTS[kind][0]),
+                                height=tr(EVENTS[kind][1])))
     m0, m2 = relative_moments(r, s, x)
     moving = (m0 > 0) & (m2 > 0)
     a, b = np.where(moving, m0, 1.0), np.where(moving, m2, 1.0)

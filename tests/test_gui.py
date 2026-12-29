@@ -32,9 +32,9 @@ def window(tmp_path, monkeypatch):
 def test_whole_case(window, weights, tmp_path, monkeypatch):  # noqa: F811
     w = window
     w.compute()
-    assert "carpeta de pesos" in w.errors.pop()
+    assert "weights folder" in w.errors.pop()
     w.set_folder(weights)
-    assert "18 de 18" in w.net_state.text() and "47 de 47" in w.net_state.text()
+    assert "18 of 18" in w.net_state.text() and "47 of 47" in w.net_state.text()
 
     dialog = QtWidgets.QFileDialog
     monkeypatch.setattr(dialog, "getOpenFileName", lambda *a: (os.path.join(ROOT, "input_example.csv"), ""))
@@ -56,7 +56,7 @@ def test_whole_case(window, weights, tmp_path, monkeypatch):  # noqa: F811
 
     # motions, loads and coefficients are shown six at a time, and every term appears once
     six = {w.views.tabText(v): v for v in range(w.views.count())}
-    for name, pages in (("Movimientos", 1), ("Fuerzas de excitación", 1), ("Masa añadida", 3), ("Amortiguamiento", 3)):
+    for name, pages in (("Motions", 1), ("Excitation loads", 1), ("Added mass", 3), ("Damping", 3)):
         w.views.setCurrentIndex(six[name])
         assert [len(p) for p in w.parts[:pages]] == [6] * pages
         assert sum(w.parts[:pages], []) == list(range(6 * pages))
@@ -69,7 +69,7 @@ def test_whole_case(window, weights, tmp_path, monkeypatch):  # noqa: F811
     tips = []
     monkeypatch.setattr(QtWidgets.QToolTip, "showText", lambda pos, text, *a: tips.append(text))
     w._hover(MouseEvent("motion_notify_event", w.canvas, x, y))
-    assert "Rumbo" in tips[0]
+    assert "Heading" in tips[0]
     for expected in (1, 6):
         click = MouseEvent("button_press_event", w.canvas, x, y, button=1, dblclick=True)
         w._zoom(click)
@@ -102,7 +102,7 @@ def test_parameters_of_each_ship(window, weights):  # noqa: F811
         edit.setText(text)
         edit.textEdited.emit(text)
     w.ship_table.setCurrentCell(2, 0)                    # the panel follows the selected ship
-    assert w.fields["Dir"].text() == "170" and w.sketch_box.title() == "Buque 3"
+    assert w.fields["Dir"].text() == "170" and w.sketch_box.title() == "Ship 3"
     assert not w.same_sea.isChecked()                    # this file has different seas
     write(w.fields["Hs"], "2,5")
     write(w.fields["Xp"], "50")
@@ -131,28 +131,89 @@ def test_parameters_of_each_ship(window, weights):  # noqa: F811
     w.remove_ship()                                      # events stay with their ship
     assert w.events() == [(0, "deck", 175, 5, 0)]
     w.add_ship()
-    assert len(w.events()) == 2 and w.ship_table.verticalHeaderItem(1).text() == "Buque 2"
+    assert len(w.events()) == 2 and w.ship_table.verticalHeaderItem(1).text() == "Ship 2"
     write(w.event_editors["prop"][1][0], "3")
     w.compute()
-    assert "Buque 3, emersión" in w.errors.pop()
+    assert "Ship 3, propeller" in w.errors.pop()
 
 
 def test_drawing_follows_the_ship(window):
     def texts():
-        return {t.get_text(): t.get_color() for ax in window.sketch.axes for t in ax.texts}
+        return {t.get_text(): t.get_color() for t in window.sketch.axes[0].texts}
+    active, normal = gui.drawing.ACTIVE, gui.drawing.INK
     window.ship_table.setCurrentCell(0, cm.COLUMNS.index("T"))
-    assert texts()["T = 9.5 m"] == gui.drawing.ACTIVE and texts()["Cf = 0.711"] == gui.drawing.INK
+    assert texts()["T = 9.5 m"] == active and texts()["Cf = 0.711"] == normal
     window.ship_table.item(0, 2).setText("8,2")
     assert "T = 8.2 m" in texts()
     window.ship_table.item(0, 2).setText("x")            # the last drawing is kept
     assert "T = 8.2 m" in texts()
-    # the waterplane and the section have the area of their coefficients
-    for c in (.48, .63, .8, .95, .99):
-        if c > .6:
-            x, y = gui.drawing._both_ends(c, 1, .25)
-            assert abs(np.trapezoid(y, x) - c) < .01
-        t, z = gui.drawing._curve(c)
-        assert abs(np.trapezoid(z, t) - c) < .01
+    for name in cm.HULL + cm.SEA:                        # every parameter can be highlighted
+        window.view.show(window.view.ship.v, name)
+    for angle in range(0, 360, 45):
+        window.view.turn(45, 10 if angle < 180 else -10)
+
+    view, canvas = window.view, window.sketch_canvas
+    view.home()
+    for name, x, kw in (("button_press_event", 100, {"button": 1}), ("motion_notify_event", 150, {}),
+                        ("button_release_event", 150, {"button": 1}), ("motion_notify_event", 300, {})):
+        event = MouseEvent(name, canvas, x, 100, **kw)
+        canvas.callbacks.process(name, event)
+    assert view.azimuth == gui.drawing.HOME[0] - 20 and view.elevation == gui.drawing.HOME[1]
+    canvas.callbacks.process("scroll_event", MouseEvent("scroll_event", canvas, 9, 9, step=1))
+    assert view.zoom > 1
+    canvas.callbacks.process("button_press_event", MouseEvent("button_press_event", canvas, 9, 9, button=1, dblclick=True))
+    assert (view.azimuth, view.elevation) == gui.drawing.HOME and view.zoom == 1
+
+
+@pytest.mark.parametrize("size", [dict(L=175, B=25.4, T=9.5, Cb=.572, Cf=.711, Cm=.97, CC=.9),
+                                  dict(L=60, B=17.2, T=6, Cb=.683, Cf=.878, Cm=.963, CC=.9),
+                                  dict(L=300, B=50, T=18, Cb=.84, Cf=.91, Cm=.995, CC=.97),
+                                  dict(L=30, B=9, T=3, Cb=.45, Cf=.75, Cm=.75, CC=.85)])
+def test_hull_has_the_given_coefficients(size):
+    hull = gui.drawing.Hull(size)
+    L, B, T = size["L"], size["B"], size["T"]
+
+    def area(p, i, j):                                   # of a closed polygon
+        x, y = p[:, i], p[:, j]
+        return abs(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1))) / 2
+    assert area(hull.waterplane(), 0, 1) == pytest.approx(size["Cf"] * L * B, rel=.01)
+    assert area(hull.centreplane(), 0, 2) == pytest.approx(size["CC"] * L * T, rel=.01)
+    assert area(hull.section(), 1, 2) == pytest.approx(size["Cm"] * B * T, rel=.015)
+    # volume of the mesh, from the areas of its sections
+    y, z = hull.under[..., 1], hull.under[..., 2]
+    sections = np.trapezoid(2 * y, z, axis=1)
+    assert np.trapezoid(sections, hull.u * L) == pytest.approx(size["Cb"] * L * B * T, rel=.015)
+
+
+def test_language(window, weights):  # noqa: F811
+    w = window
+    assert w.tabs.tabText(1) == "2. Ship and sea" and w.language_button.text() == "Español"
+    w.set_folder(weights)
+    w.set_ships(cm.read_inputs(os.path.join(ROOT, "input_example.csv")).table)
+    w.ship_table.setCurrentCell(1, 3)
+    w.fields["Hs"].setText("4")
+    w.fields["Hs"].textEdited.emit("4")
+    w.event_editors["deck"][1][1].setText("6")
+    w.event_editors["deck"][1][1].textEdited.emit("6")
+    w.compute()
+    w.views.setCurrentIndex(3)
+    w.part.setCurrentIndex(2)
+    w.headings[0].setChecked(False)
+    before, table = w.results, w.ships().table
+    try:
+        w.language_button.click()
+        assert w.tabs.tabText(1) == "2. Buque y mar" and w.language_button.text() == "English"
+        assert "Buque 2" in w.notice.text() and "18 de 18" in w.net_state.text()
+        assert "Amortiguamiento" in w.figure.get_suptitle() and "Filas 5 y 6" in w.part.currentText()
+        # nothing is lost
+        assert w.results is before and w.events() == [(1, "deck", 175, 6)] and w.fields["Hs"].text() == "4"
+        np.testing.assert_array_equal(w.ships().table, table)
+        assert (w.tabs.currentIndex(), w.views.currentIndex(), w.ship_table.currentRow()) == (2, 3, 1)
+        assert not w.headings[0].isChecked() and w.headings[1].isChecked()
+        assert gui.Window(w.settings).tabs.tabText(2) == "3. Resultados"      # it is remembered
+    finally:
+        w.language_button.click()
+    assert w.tabs.tabText(2) == "3. Results" and not w.errors
 
 
 def test_format_dialog(window):
@@ -168,13 +229,13 @@ def test_format_dialog(window):
 
 def test_errors_are_shown(window, tmp_path):
     window.set_folder(str(tmp_path / "no"))
-    assert "No existe" in window.errors.pop()
+    assert "does not exist" in window.errors.pop()
     window.set_folder(str(tmp_path))
     window.compute()
-    assert "Faltan 18 redes" in window.errors.pop()
+    assert "18 networks are missing" in window.errors.pop()
     window.ship_table.item(0, 1).setText("ancho")
     window.compute()
-    assert window.errors.pop() == "Buque 1: B no es un número."
+    assert window.errors.pop() == "Ship 1: B is not a number."
     window.add_ship()
     window.remove_ship()
     assert window.ship_table.rowCount() == 1

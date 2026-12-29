@@ -15,6 +15,7 @@ import predict as prd  # noqa: E402
 import random_weights as rw  # noqa: E402
 import save as sv  # noqa: E402
 import seakeeping as sk  # noqa: E402
+from lang import message as cm_text, set_language  # noqa: E402
 
 BASE = dict(L=175, B=25.4, T=9.5, Cb=.572, Cf=.711, Cm=.97, CC=.9, Xb=84.98, Zb=-4.2, XG=84.98,
             YG=0, ZG=0, GMT=1, GML=220, Fn=0, beta=180, Mod=1, Dir=-1, Tp=10, Hs=3, Xp=84.98, Yp=0, Zp=0)
@@ -66,13 +67,13 @@ def test_invalid_encounter_frequency_is_marked_and_ignored(weights):
     assert np.isnan(r.rao[0][bad]).all() and np.isfinite(r.rao[0][~bad]).all()
     for k in ("m0", "m2", "m4", "mov_sig", "mov_max", "acc_rms", "sm", "msi"):
         assert np.isfinite(getattr(r, k)).all(), k
-    assert any("no válida" in w for w in r.warnings)
+    assert any("not valid" in cm_text(w) for w in r.warnings)
 
 
 def test_energy_fraction_warns_when_the_sea_is_cut(weights):
     r = run(weights, ship(Fn=.3, Tp=5))
     assert r.energy[0, 0] < .95 and r.energy[0, 6] == 1
-    assert any("solo se integra parte" in w for w in r.warnings)
+    assert any("only part of the wave energy" in cm_text(w) for w in r.warnings)
 
 
 ## wave spectrum
@@ -174,7 +175,7 @@ def test_config_file_changes_names_and_input_order(weights, tmp_path):
         k[...] = k[()][::-1]
     after = run(folder, ship(Cb=.2))
     same(before, after)
-    assert any("Cb" in w for w in before.warnings) and not any("Cb" in w for w in after.warnings)
+    assert any("Cb" in cm_text(w) for w in before.warnings) and not any("Cb" in cm_text(w) for w in after.warnings)
 
 
 def test_only_the_needed_networks_are_required(weights, tmp_path):
@@ -183,23 +184,23 @@ def test_only_the_needed_networks_are_required(weights, tmp_path):
         if s["grupo"] == "fn0":
             shutil.copy(os.path.join(weights, s["fichero"]), tmp_path)
     run(str(tmp_path), ship())
-    with pytest.raises(cm.SpraiError, match="Faltan 47 redes"):
+    with pytest.raises(cm.SpraiError, match="47 networks are missing"):
         run(str(tmp_path), ship(Fn=.1))
     states = [s[2] for s in prd.check_folder(str(tmp_path))]
-    assert states.count("correcta") == 18 and states.count("falta") == 47
+    assert states.count("correct") == 18 and states.count("missing") == 47
 
 
 def test_wrong_networks_are_explained(tmp_path):
     p = str(tmp_path / "AM.h5")
     rw.write_network(p, [8, 5, 18], ["relu", "linear"], np.random.default_rng(0))
-    assert "8 entradas" in prd.check_folder(str(tmp_path))[0][3]
+    assert "8 inputs" in prd.check_folder(str(tmp_path))[0][3]
     rw.write_network(p, [9, 5, 18], ["swish", "linear"], np.random.default_rng(0))
     assert "swish" in prd.check_folder(str(tmp_path))[0][3]
     open(p, "w").write("x")
-    assert "no es un fichero .h5" in prd.check_folder(str(tmp_path))[0][3]
+    assert "not a valid .h5" in prd.check_folder(str(tmp_path))[0][3]
     with h5py.File(p, "w") as f:
         f["a"] = 1
-    assert "arquitectura" in prd.check_folder(str(tmp_path))[0][3]
+    assert "architecture" in prd.check_folder(str(tmp_path))[0][3]
 
 
 ## input and output files
@@ -212,9 +213,9 @@ def test_input_formats(tmp_path):
                  encoding="utf-8-sig")
     np.testing.assert_array_equal(a, cm.read_inputs(str(p)).table)
     p.write_text("a,b\n1,2\n")
-    with pytest.raises(cm.SpraiError, match="23 columnas"):
+    with pytest.raises(cm.SpraiError, match="23 columns"):
         cm.read_inputs(str(p))
-    with pytest.raises(cm.SpraiError, match="No existe"):
+    with pytest.raises(cm.SpraiError, match="does not exist"):
         cm.read_inputs(str(tmp_path / "no.csv"))
     with pytest.raises(cm.SpraiError, match="Mod"):
         cm.Ships([ship(Mod=3)])
@@ -244,8 +245,8 @@ def test_wamit_files_satisfy_the_equation_of_motion(weights, tmp_path):
     folder = os.path.join(sv.save_all(r, str(tmp_path), formats=["wamit"]), "WAMIT")
     p = sk.points(r.ships)
     M = sk.translate_matrix(p["cg"], p["origin"], sk.mass_matrix(r.ships)) / cm.RHO
-    for s, base in ((0, "buque_1"), (1, "buque_2_rumbo_000"), (1, "buque_2_rumbo_150")):
-        C = np.loadtxt(os.path.join(folder, f"buque_{s + 1}.hst"))[:, 2].reshape(6, 6) * cm.GRAV
+    for s, base in ((0, "ship_1"), (1, "ship_2_heading_000"), (1, "ship_2_heading_150")):
+        C = np.loadtxt(os.path.join(folder, f"ship_{s + 1}.hst"))[:, 2].reshape(6, 6) * cm.GRAV
         one, three, four = (np.loadtxt(os.path.join(folder, base + e)) for e in (".1", ".3", ".4"))
         np.testing.assert_allclose(three[:, 3] * np.exp(1j * np.radians(three[:, 4])),
                                    three[:, 5] + 1j * three[:, 6], atol=1e-5 * three[:, 3].max())
@@ -273,7 +274,7 @@ def test_hydrostar_phases_of_a_ship_that_follows_the_wave(weights, tmp_path):
     # wave exp(-ikx - iwt): the water moves (-i, 0, 1) and the slope is -ik (bow down: +ik)
     r.rao[0, 6] = np.stack([-1j * np.ones(30), 0 * k, 1 + 0 * k, 0 * k, 1j * k, 0 * k], -1)
     folder = os.path.join(sv.save_all(r, str(tmp_path), formats=["hydrostar"]), "HydroStar")
-    lines = open(os.path.join(folder, "buque_1_RAO.DAT")).read().split("\n")
+    lines = open(os.path.join(folder, "ship_1_RAO.DAT")).read().split("\n")
     assert lines[1].split() == ["7", "30"] and lines[3 + 33 * 6].strip() == "180.000"
     v = np.array([line.split() for line in lines[5 + 33 * 6:35 + 33 * 6]], float)
     assert (np.diff(v[:, 0]) > 0).all()
@@ -281,7 +282,7 @@ def test_hydrostar_phases_of_a_ship_that_follows_the_wave(weights, tmp_path):
     np.testing.assert_allclose(v[:, [7, 8]], [[1, 0]] * 30)                        # heave
     np.testing.assert_allclose(v[:, 11], np.degrees(np.sort(k)), atol=1e-4)        # pitch
     np.testing.assert_allclose(v[:, 12], 270)
-    text = open(os.path.join(folder, "buque_1_coeficientes.out")).read()
+    text = open(os.path.join(folder, "ship_1_coefficients.out")).read()
     A = sv.at_origin(r)[0][0, 0, np.argmin(r.w[0])]
     block = text.split("Added-mass matrix")[1].split("\n")[2:8]
     np.testing.assert_allclose([[float(x) for x in b.split()[1:]] for b in block], A, rtol=1e-4)
@@ -299,14 +300,58 @@ def test_events_of_a_ship_that_follows_the_wave(weights):
     r.rao[0, 6, :, 2] = np.exp(-1j * k * 87.5)
     assert sk.relative_moments(r, 0, 175.0)[0][6] < 1e-20
     assert sk.add_event(r, 0, "slam", 175, 3, 2)["probability"][6] == 0
-    with pytest.raises(cm.SpraiError, match="francobordo"):
+    with pytest.raises(cm.SpraiError, match="freeboard"):
         sk.add_event(r, 0, "deck", 175, 0)
 
 
 def test_command_line(weights, tmp_path, capsys):
     example = os.path.join(ROOT, "input_example.csv")
+    # the names of the previous versions are still valid
     assert main.main(["--pesos", weights, "--entrada", example, "--salida", str(tmp_path)]) == 0
-    assert main.main(["--pesos", weights, "--entrada", example, "--salida", str(tmp_path), "--formatos", "dwg"]) == 1
+    assert "Results saved in" in capsys.readouterr().out
+    options = ["--weights", weights, "--output", str(tmp_path)]
+    assert main.main([*options, "--input", example, "--formats", "dwg"]) == 1
     assert "dwg" in capsys.readouterr().err
-    assert main.main(["--pesos", weights, "--entrada", "no.csv", "--salida", str(tmp_path)]) == 1
-    assert "No existe" in capsys.readouterr().err
+    assert main.main([*options, "--input", "no.csv"]) == 1
+    assert "does not exist" in capsys.readouterr().err
+    try:
+        assert main.main([*options, "--input", example, "--formats", "wamit,hydrostar", "--language", "es"]) == 0
+    finally:
+        set_language("en")
+    assert "Resultados guardados en" in capsys.readouterr().out
+    notes = [p.read_text(encoding="utf-8") for p in tmp_path.rglob("README.txt")]
+    assert len(notes) == 2 and all("Punto de referencia" in n and "Buque 2" in n for n in notes)
+
+
+def test_case_of_a_previous_version(weights, tmp_path):
+    r = run(weights, ship())
+    info = {"version": "2.2.0", "fecha": "2026-12-29T12:00:00", "avisos": ["Buque 1: aviso"], "sucesos": [], "redes": []}
+    path = str(tmp_path / "caso.npz")
+    np.savez(path, ships=r.ships.table, info=np.array(json.dumps(info)), **{k: getattr(r, k) for k in cm.ARRAYS})
+    back = sv.load_case(path)
+    assert back.date == info["fecha"] and cm_text(back.warnings[0]) == "Buque 1: aviso"
+
+
+def test_every_text_is_translated():
+    import ast
+    import glob
+    import string
+    used = {x for pair in sk.EVENTS.values() for x in pair} | set(sv.WAMIT_NOTES + sv.HYDROSTAR_NOTES)
+    for path in glob.glob(os.path.join(ROOT, "*.py")):
+        for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
+            # tr("...") and the stored messages ["...", dict(...)]
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "tr":
+                first = node.args[0]
+            elif isinstance(node, ast.List) and len(node.elts) == 2 and isinstance(node.elts[1], ast.Call):
+                first = node.elts[0]
+            else:
+                continue
+            if isinstance(first, ast.Constant):
+                used.add(first.value)
+    from lang import ES
+    assert used - set(ES) == set()
+
+    def fields(text):
+        return sorted(f[1:3] for f in string.Formatter().parse(text) if f[1] is not None)
+    for english, spanish in ES.items():
+        assert fields(english) == fields(spanish), english

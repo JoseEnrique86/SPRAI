@@ -10,6 +10,7 @@ import h5py
 import numpy as np
 
 import common as cm
+from lang import tr
 
 ################################################################################################
 #                       NETWORKS EXPECTED IN THE WEIGHTS FOLDER                                #
@@ -118,19 +119,18 @@ class Network:
             with h5py.File(path, "r") as f:
                 self._read(f)
         except OSError:
-            raise cm.SpraiError(f"{self.name}: no es un fichero .h5 válido.") from None
+            raise cm.SpraiError(tr("{file}: it is not a valid .h5 file.", file=self.name)) from None
 
     def _fail(self, text):
         raise cm.SpraiError(f"{self.name}: {text}")
 
     def _read(self, f):
         if "model_config" not in f.attrs or "model_weights" not in f:
-            self._fail("contiene solo los pesos, sin la arquitectura. Guárdalo con "
-                       "model.save('nombre.h5').")
+            self._fail(tr("it only has the weights, without the architecture. Save it with model.save('name.h5')."))
         config = f.attrs["model_config"]
         config = json.loads(config.decode() if isinstance(config, bytes) else config)
         if config["class_name"] not in ("Sequential", "Functional", "Model"):
-            self._fail(f"tipo de modelo no admitido ({config['class_name']}).")
+            self._fail(tr("type of model not supported ({kind}).", kind=config['class_name']))
         layers = config["config"]
         layers = layers["layers"] if isinstance(layers, dict) else layers
         if config["class_name"] != "Sequential":
@@ -148,13 +148,13 @@ class Network:
                 if size is None:
                     self.n_inputs = kernel.shape[0]
                 elif kernel.shape[0] != size:
-                    self._fail(f"la capa {conf['name']} no encaja con la anterior.")
+                    self._fail(tr("layer {layer} does not fit the previous one.", layer=conf['name']))
                 size = kernel.shape[1]
                 self.steps.append(("dense", kernel, bias))
                 self._activation(conf.get("activation", "linear"))
             elif kind == "BatchNormalization":
                 if size is None:
-                    self._fail("empieza por una capa BatchNormalization, que no está admitida.")
+                    self._fail(tr("it starts with a BatchNormalization layer, which is not supported."))
                 w = self._weights(f, conf["name"])
                 std = np.sqrt(w["moving_variance"].astype(float) + conf["epsilon"])
                 scale = w["gamma"].astype(float) / std if "gamma" in w else 1.0 / std
@@ -164,12 +164,13 @@ class Network:
                 self._activation(conf["activation"])
             elif kind in ("ReLU", "Sigmoid"):
                 if any(conf.get(k) for k in ("max_value", "negative_slope", "threshold")):
-                    self._fail(f"la capa {conf['name']} usa una variante de ReLU no admitida.")
+                    self._fail(tr("layer {layer} uses a variant of ReLU that is not supported.", layer=conf['name']))
                 self._activation(kind.lower())
             else:
-                self._fail(f"la capa {conf.get('name', '')} es de tipo {kind}, que no está admitido.")
+                self._fail(tr("layer {layer} is of type {kind}, which is not supported.",
+                              layer=conf.get('name', ''), kind=kind))
         if size is None:
-            self._fail("no contiene ninguna capa densa.")
+            self._fail(tr("it has no dense layers."))
         self.n_outputs = size
 
     def _check_chain(self, layers):
@@ -179,12 +180,12 @@ class Network:
             text = json.dumps(layer.get("inbound_nodes", []))
             sources = [o["config"]["name"] for o in layers if f'"{o["config"]["name"]}"' in text]
             if sources != ([previous] if previous else []):
-                self._fail("las capas no forman una cadena simple.")
+                self._fail(tr("the layers are not a simple chain."))
             previous = layer["config"]["name"]
 
     def _activation(self, name):
         if name not in ACTIVATIONS:
-            self._fail(f"la función de activación {name} no está admitida.")
+            self._fail(tr("activation function {name} is not supported.", name=name))
         self.steps.append(("activation", ACTIVATIONS[name], None))
 
     def _weights(self, f, layer):
@@ -221,14 +222,16 @@ def read_config(folder):
         limits = {**cm.LIMITS, **{k: tuple(v) for k, v in data.get("limites", {}).items()}}
         for n in nets:
             if n["grupo"] not in ("fn0", "fn"):
-                raise cm.SpraiError(f"{CONFIG_NAME}: el grupo de {n['fichero']} debe ser fn0 o fn.")
+                raise cm.SpraiError(tr("{config}: the group (grupo) of {file} must be fn0 or fn.",
+                                       config=CONFIG_NAME, file=n['fichero']))
             unknown = [e for e in n["entradas"] if e not in INPUT_NAMES]
             unknown += [s for s in n["salidas"] if s != "-" and s not in REQUIRED]
             if unknown:
-                raise cm.SpraiError(f"{CONFIG_NAME}: nombres desconocidos en {n['fichero']}: "
-                                    + ", ".join(unknown))
+                raise cm.SpraiError(tr("{config}: unknown names in {file}: {names}", config=CONFIG_NAME,
+                                       file=n['fichero'], names=", ".join(unknown)))
     except (KeyError, TypeError, AttributeError, ValueError) as e:
-        raise cm.SpraiError(f"{CONFIG_NAME} no tiene el formato esperado ({e!r}).") from None
+        raise cm.SpraiError(tr("{config} does not have the expected format ({error!r}).",
+                               config=CONFIG_NAME, error=e)) from None
     return nets, limits
 
 
@@ -242,45 +245,49 @@ def write_config(folder):
 
 
 def check_folder(folder):
-    """State of every expected network: list of (group, file, state, detail)."""
+    """State of every expected network: list of (group, file, state, detail).
+
+    state: "correct", "missing" or "not valid".
+    """
     if not os.path.isdir(folder):
-        raise cm.SpraiError(f"No existe la carpeta de pesos: {folder}")
+        raise cm.SpraiError(tr("The weights folder does not exist: {folder}", folder=folder))
     out = []
     for spec in read_config(folder)[0]:
         path = os.path.join(folder, spec["fichero"])
         if not os.path.isfile(path):
-            out.append((spec["grupo"], spec["fichero"], "falta", ""))
+            out.append((spec["grupo"], spec["fichero"], "missing", ""))
             continue
         try:
             net = _load(folder, spec)
-            out.append((spec["grupo"], spec["fichero"], "correcta",
-                        f"{net.n_inputs} entradas, {net.n_outputs} salidas"))
+            out.append((spec["grupo"], spec["fichero"], "correct",
+                        tr("{n} inputs, {m} outputs", n=net.n_inputs, m=net.n_outputs)))
         except cm.SpraiError as e:
-            out.append((spec["grupo"], spec["fichero"], "no válida", str(e)))
+            out.append((spec["grupo"], spec["fichero"], "not valid", str(e)))
     return out
 
 
 def _load(folder, spec):
     net = Network(os.path.join(folder, spec["fichero"]))
     if (net.n_inputs, net.n_outputs) != (len(spec["entradas"]), len(spec["salidas"])):
-        raise cm.SpraiError(
-            f"{net.name}: tiene {net.n_inputs} entradas y {net.n_outputs} salidas, y se esperaban "
-            f"{len(spec['entradas'])} y {len(spec['salidas'])}.")
+        raise cm.SpraiError(tr("{file}: it has {a} inputs and {b} outputs, and {c} and {d} were expected.",
+                               file=net.name, a=net.n_inputs, b=net.n_outputs, c=len(spec['entradas']),
+                               d=len(spec['salidas'])))
     return net
 
 
 def load_models(folder, group):
     """Load the networks of a group ("fn0" or "fn") as a list of (network, description)."""
     if not os.path.isdir(folder):
-        raise cm.SpraiError(f"No existe la carpeta de pesos: {folder}")
+        raise cm.SpraiError(tr("The weights folder does not exist: {folder}", folder=folder))
     specs = [s for s in read_config(folder)[0] if s["grupo"] == group]
     missing = [s["fichero"] for s in specs if not os.path.isfile(os.path.join(folder, s["fichero"]))]
     label = "Fn = 0" if group == "fn0" else "Fn > 0"
     if missing:
-        raise cm.SpraiError(f"Faltan {len(missing)} redes para {label}: " + ", ".join(missing))
+        raise cm.SpraiError(tr("{n} networks are missing for {case}: {names}",
+                               n=len(missing), case=label, names=", ".join(missing)))
     absent = REQUIRED - {o for s in specs for o in s["salidas"]}
     if absent:
-        raise cm.SpraiError(f"Ninguna red de {label} calcula: " + ", ".join(sorted(absent)))
+        raise cm.SpraiError(tr("No network of {case} computes: {names}", case=label, names=", ".join(sorted(absent))))
     return [(_load(folder, s), s) for s in specs]
 
 
@@ -376,6 +383,7 @@ def predict(ships, folder, results):
         for s, i in enumerate(idx):
             bad = int((~valid[s]).sum())
             if bad:
-                r.warnings.append(f"Buque {i + 1}: {bad} de {valid[s].size} puntos tienen una frecuencia "
-                                  f"de encuentro no válida (marcada como {cm.INVALID_FREQ:g}).")
+                r.warnings.append(["Ship {n}: {bad} of {total} points have an encounter frequency that is not "
+                                   "valid (marked as {mark:g}).",
+                                   dict(n=int(i) + 1, bad=bad, total=int(valid[s].size), mark=cm.INVALID_FREQ)])
     return r
