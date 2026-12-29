@@ -53,24 +53,24 @@ def save_csv(r, folder):
         w = r.w[s]
         for M, sub, one, title in ((A, "Added Masses", "added_masses_ship_", "Added Mass "),
                                    (D, "Damping", "damping_ship_", "Damping ")):
-            _write(path(sub, f"{one}{s}.csv"),
+            _write(path(sub, f"{one}{s + 1}.csv"),
                    [(title + t, header, _by_heading(w, M[s, :, :, int(t[0]) - 1, int(t[1]) - 1]))
                     for t in cm.TERMS])
-        _write(path("forces", f"Forces_ship_{s}.csv"),
+        _write(path("forces", f"Forces_ship_{s + 1}.csv"),
                [(t, header, _by_heading(w, np.abs(r.F[s, :, :, i]))) for i, t in enumerate(
                    ["Forces X", "Forces Y", "Forces Z", "Moment X", "Moment Y", "Moment Z"])])
-        _write(path("stiffness", f"Stiffness_ship_{s}.csv"),
+        _write(path("stiffness", f"Stiffness_ship_{s + 1}.csv"),
                [("", ";".join(f"K{i}{j}" for i in range(3, 7) for j in range(3, 7)),
                  K[s, 2:, 2:].reshape(1, -1))])
         blocks = []
         for i, d in enumerate(cm.DOF):
             blocks.append((f"RAO {d.upper()}", header, _by_heading(w, np.abs(r.rao[s, :, :, i]))))
             blocks.append((f"PHASE {d.upper()}", header, _by_heading(w, np.angle(r.rao[s, :, :, i]))))
-        _write(path("RAOs", f"RAOS_ship_{s}.csv"), blocks)
-        _write(path("Encounter frequency", f"Encounter_frequency_{s}.csv"),
+        _write(path("RAOs", f"RAOS_ship_{s + 1}.csv"), blocks)
+        _write(path("Encounter frequency", f"Encounter_frequency_{s + 1}.csv"),
                [("", header, _by_heading(w, r.we[s]))])
-        _write(path("Wave Spectrum", f"Wave_spectrum_{s}.csv"), [("", header, _by_heading(w, r.Sw[s]))])
-        _write(path("Spectral moments", f"Spectral_moments_ship_{s}.csv"),
+        _write(path("Wave Spectrum", f"Wave_spectrum_{s + 1}.csv"), [("", header, _by_heading(w, r.Sw[s]))])
+        _write(path("Spectral moments", f"Spectral_moments_ship_{s + 1}.csv"),
                [(f"Spectral moments Order {n} {d}", _HEADINGS, getattr(r, f"m{n}")[s, :, i])
                 for i, d in enumerate(cm.DOF) for n in (0, 2, 4)])
         blocks = []
@@ -81,14 +81,14 @@ def save_csv(r, folder):
         blocks += [("Subjective Magnitude (SM)", _HEADINGS, r.sm[s]),
                    ("Motion Sickness Incidence (MSI)", _HEADINGS, r.msi[s]),
                    ("Fraction of wave energy considered", _HEADINGS, r.energy[s])]
-        _write(path("Seakeeping magnitudes", f"Movements_ship_{s}.csv"), blocks)
+        _write(path("Seakeeping magnitudes", f"Movements_ship_{s + 1}.csv"), blocks)
         blocks = []
         for e in (e for e in r.events if e["ship"] == s):
             name = f"{e['kind']} (x = {e['x']:g} m, height = {e['height']:g} m, velocity = {e['velocity']:g} m/s)"
             blocks += [(f"Probability {name}", _HEADINGS, e["probability"]),
                        (f"Events per hour {name}", _HEADINGS, e["per_hour"])]
         if blocks:
-            _write(path("Seakeeping magnitudes", f"Events_ship_{s}.csv"), blocks)
+            _write(path("Seakeeping magnitudes", f"Events_ship_{s + 1}.csv"), blocks)
 
 
 ################################################################################################
@@ -120,7 +120,7 @@ def save_wamit(r, folder):
 
     for s in range(len(r.ships)):
         for suffix, heads in _cases(r, s):
-            base = os.path.join(folder, f"buque_{s}{suffix}")
+            base = os.path.join(folder, f"buque_{s + 1}{suffix}")
             # with the longest period first
             points = [(f, h) for f in np.argsort(r.w[s]) for h in heads if r.valid[s, h, f]]
             with open(base + ".1", "w", newline="\n") as out:
@@ -138,7 +138,7 @@ def save_wamit(r, folder):
                             z = Z[s, h, f, i]
                             out.write(f" {2 * np.pi / r.we[s, h, f]:13.6E} {cm.ANGLES[h]:13.6E} {i + 1:5d} "
                                       f"{abs(z):13.6E} {_phase(z):13.6E} {z.real:13.6E} {z.imag:13.6E}\n")
-        with open(os.path.join(folder, f"buque_{s}.hst"), "w", newline="\n") as out:
+        with open(os.path.join(folder, f"buque_{s + 1}.hst"), "w", newline="\n") as out:
             for i in range(6):
                 for j in range(6):
                     out.write(f" {i + 1:5d} {j + 1:5d} {K[s, i, j]:13.6E}\n")
@@ -164,7 +164,7 @@ def save_hydrostar(r, folder):
         freqs = np.argsort(r.w[s])
         speed = r.ships.Fn[s] * np.sqrt(cm.GRAV * r.ships.L[s])
         good = [[f for f in freqs if r.valid[s, h, f]] for h in range(cm.NHEADS)]
-        with open(os.path.join(folder, f"buque_{s}_RAO.DAT"), "w", newline="\n") as out:
+        with open(os.path.join(folder, f"buque_{s + 1}_RAO.DAT"), "w", newline="\n") as out:
             out.write(f"# RAO.DAT pour ARIANE --- corps No 1\n{cm.NHEADS:5d}{cm.NFREQS:5d}\n")
             for h, angle in enumerate(cm.ANGLES):
                 out.write(f"# L'incidence : {h + 1}\n{angle:9.3f}\n    WFR "
@@ -176,7 +176,7 @@ def save_hydrostar(r, folder):
                         f"{abs(z[i]):9.4f} {-_phase(z[i]) % 360:9.4f}" for i in order) + "\n")
 
         for suffix, heads in _cases(r, s):
-            with open(os.path.join(folder, f"buque_{s}{suffix}_coeficientes.out"), "w", newline="\n") as out:
+            with open(os.path.join(folder, f"buque_{s + 1}{suffix}_coeficientes.out"), "w", newline="\n") as out:
                 for f in good[heads[0]]:
                     out.write(f"\n               Wave frequence     : {r.w[s, f]:7.4f} r/s\n")
                     if speed:
@@ -230,7 +230,7 @@ def _notes(folder, r, notes):
     with open(os.path.join(folder, "LEEME.txt"), "w", encoding="utf-8") as f:
         f.write(common.format(rho=cm.RHO, g=cm.GRAV, invalid=invalid) + text)
         for s in np.where(r.ships.Fn > 0)[0]:
-            f.write(f"\nBuque {s}\n      ola" + "".join(f"{str(a) + ' grados':>12}" for a in cm.ANGLES) + "\n")
+            f.write(f"\nBuque {s + 1}\n      ola" + "".join(f"{str(a) + ' grados':>12}" for a in cm.ANGLES) + "\n")
             for k in np.argsort(r.w[s]):
                 f.write(f"{r.w[s, k]:9.5f}" + "".join(
                     f"{v:12.5f}" if ok else f"{'no válida':>12}"

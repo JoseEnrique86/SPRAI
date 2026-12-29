@@ -11,6 +11,7 @@ from PySide6 import QtCore, QtGui
 from PySide6 import QtWidgets as W
 
 import common as cm
+import drawing
 import main as program
 import predict as prd
 import save as sv
@@ -44,6 +45,17 @@ _FORCES = ["Fuerza X", "Fuerza Y", "Fuerza Z", "Momento X", "Momento Y", "Moment
 FORMATS = {"csv": "CSV (tablas de SPRAI)", "wamit": "WAMIT (.1, .3, .4 y .hst)",
            "hydrostar": "HydroStar (texto para ARIANE)"}
 _TERMS = [t[0] + "," + t[1] for t in cm.TERMS]
+
+
+SEA_STATE = ["Mod", "Dir", "Tp", "Hs"]
+
+
+def _number(text):
+    return float(text.replace(",", "."))
+
+
+def _column_unit(name):
+    return " [m]" if "[m]" in FIELDS[name] else ""
 
 
 def _short(name):
@@ -235,226 +247,255 @@ class Window(W.QMainWindow):
                                       "Edítalo solo si cambian los nombres, las entradas o las salidas.")
 
     ## 2. ships ----------------------------------------------------------------------------------
+    # The table keeps one row per ship with every column of the input file. The columns of the sea
+    # and the calculation point are hidden, and edited in the panel for the selected ship.
     def _ships_tab(self):
         page, box = W.QWidget(), W.QVBoxLayout()
         page.setLayout(box)
+        top = W.QHBoxLayout()
+        top.addWidget(self._parameters_panel())
+        self.sketch = Figure(facecolor="white", dpi=100, layout="constrained")
+        self.sketch_canvas = FigureCanvasQTAgg(self.sketch)
+        frame, inner = W.QGroupBox("Buque"), W.QVBoxLayout()
+        frame.setLayout(inner)
+        inner.addWidget(self.sketch_canvas, 1)
+        note = W.QLabel("Esquema sin escala, generado con los coeficientes. No es la carena real.")
+        note.setStyleSheet(f"color: {QUIET}")
+        inner.addWidget(note)
+        self.sketch_box = frame
+        top.addWidget(frame, 1)
+        box.addLayout(top, 1)
+
         line = W.QHBoxLayout()
-        for text, action in (("Importar CSV…", self.import_ships), ("Guardar CSV…", self.export_ships),
-                             ("Añadir buque", self.add_ship), ("Quitar buque", self.remove_ship)):
+        for text, action in (("Añadir buque", self.add_ship), ("Quitar buque", self.remove_ship),
+                             ("Importar CSV…", self.import_ships), ("Guardar CSV…", self.export_ships)):
             line.addWidget(_button(text, action))
+        line.addStretch()
+        box.addLayout(line)
+
+        table = self.ship_table = _table(0, [c + _column_unit(c) for c in cm.COLUMNS], editable=True)
+        for i, name in enumerate(cm.COLUMNS):
+            table.horizontalHeaderItem(i).setToolTip(FIELDS[name])
+            table.setColumnHidden(i, name not in cm.HULL)
+        table.horizontalHeader().setSectionResizeMode(W.QHeaderView.ResizeMode.Stretch)
+        table.horizontalHeader().setMinimumSectionSize(48)
+        table.setFixedHeight(200)
+        table.itemChanged.connect(self._ship_changed)
+        table.currentCellChanged.connect(self._cell_selected)
+        box.addWidget(table)
+
+        line = W.QHBoxLayout()
         line.addStretch()
         compute = _button("Calcular", self.compute)
         compute.setDefault(True)
+        compute.setMinimumSize(160, 34)
         line.addWidget(compute)
         box.addLayout(line)
-        self.ship_table = _table(len(cm.COLUMNS), [], editable=True)
-        self.ship_table.setVerticalHeaderLabels([f"{c}   {FIELDS[c]}" for c in cm.COLUMNS])
-        # the sea and the calculation point are edited in the panel, for the selected ship
-        for name in cm.SEA + ["beta"]:
-            self.ship_table.setRowHidden(cm.COLUMNS.index(name), True)
-        split = W.QSplitter()
-        split.addWidget(self.ship_table)
-        split.addWidget(self._sea_panel())
-        split.setSizes([400, 760])
-        box.addWidget(split, 1)
-        self.ship_table.itemChanged.connect(self._ship_changed)
-        self.ship_table.currentCellChanged.connect(self._ship_selected)
         return page
 
-    ## seakeeping panel ---------------------------------------------------------------------------
-    def _sea_panel(self):
-        panel, box = W.QGroupBox("Comportamiento en la mar a partir de las RAOs"), W.QVBoxLayout()
+    def _parameters_panel(self):
+        panel, box = W.QGroupBox("Parámetros de cálculo"), W.QVBoxLayout()
         panel.setLayout(box)
+        panel.setFixedWidth(400)
         self.fields = {}                                  # column of the ship table -> editor
 
-        def field(name, tip):
+        def heading(text):
+            label = W.QLabel(text)
+            label.setStyleSheet("font-weight: bold")
+            box.addWidget(label)
+            return label
+
+        def editor(tip):
             edit = W.QLineEdit()
             edit.setToolTip(tip)
-            edit.setMaximumWidth(80)
             return edit
 
+        def fill(grid, names):
+            for k, (name, label) in enumerate(names.items()):
+                if name == "Mod":
+                    edit = W.QComboBox()
+                    edit.addItems(list(cm.SPECTRA.values()))
+                    edit.activated.connect(lambda i: self._set_parameter("Mod", str(i + 1)))
+                else:
+                    edit = editor(FIELDS[name])
+                    edit.textEdited.connect(lambda text, n=name: self._set_parameter(n, text))
+                self.fields[name] = edit
+                grid.addWidget(W.QLabel(label), k // 2, 2 * (k % 2))
+                grid.addWidget(edit, k // 2, 2 * (k % 2) + 1)
+
+        heading("Mar")
+        grid = W.QGridLayout()
+        fill(grid, {"Mod": "Espectro", "Dir": "Dirección [°]", "Hs": "Hs [m]", "Tp": "Tp [s]"})
+        box.addLayout(grid)
+        self.same_sea = W.QCheckBox("La misma mar para todos los buques")
+        self.same_sea.clicked.connect(self._share_sea)
+        box.addWidget(self.same_sea)
+
+        self.point_title = heading("Punto de cálculo")
         line = W.QHBoxLayout()
-        self.sea_ship = W.QComboBox()
-        self.sea_ship.activated.connect(self._select_column)
-        line.addWidget(W.QLabel("Buque"))
-        line.addWidget(self.sea_ship)
-        self.sea_state = W.QLabel()
-        line.addWidget(self.sea_state, 1)
+        for name in ("Xp", "Yp", "Zp"):
+            self.fields[name] = editor(FIELDS[name])
+            self.fields[name].textEdited.connect(lambda text, n=name: self._set_parameter(n, text))
+            line.addWidget(W.QLabel(f"{name} [m]"))
+            line.addWidget(self.fields[name])
         box.addLayout(line)
 
-        grid = W.QGridLayout()
-        self.fields["Mod"] = W.QComboBox()
-        self.fields["Mod"].addItems(list(cm.SPECTRA.values()))
-        self.fields["Mod"].activated.connect(lambda i: self._set_cell("Mod", str(i + 1)))
-        labels = {"Mod": "Espectro", "Hs": "Hs [m]", "Tp": "Tp [s]", "Dir": "Dirección [°]",
-                  "Xp": "Punto X [m]", "Yp": "Punto Y [m]", "Zp": "Punto Z [m]"}
-        for k, (name, label) in enumerate(labels.items()):
-            if name != "Mod":
-                self.fields[name] = field(name, FIELDS[name])
-                self.fields[name].textEdited.connect(lambda text, n=name: self._set_cell(n, text))
-            row, column = (0, k) if k < 4 else (1, k - 3)
-            grid.addWidget(W.QLabel(label), row, 2 * column)
-            grid.addWidget(self.fields[name], row, 2 * column + 1)
-        grid.addWidget(W.QLabel("Punto de cálculo"), 1, 0, 1, 2)
-        box.addLayout(grid)
-
-        # events that depend on the vertical motion relative to the wave
-        self.events, grid = {}, W.QGridLayout()
-        headers = ["Sucesos", "X desde popa [m]", "Altura [m]", "Velocidad umbral [m/s]"]
-        for j, text in enumerate(headers):
+        self.event_title = heading("Sucesos")
+        self.event_editors, grid = {}, W.QGridLayout()
+        for j, text in enumerate(("X desde\npopa [m]", "Altura\n[m]", "Velocidad\n[m/s]"), 1):
             grid.addWidget(W.QLabel(text), 0, j)
         for i, (kind, (label, height)) in enumerate(sk.EVENTS.items(), 1):
-            check = W.QCheckBox(f"{label} ({height})")
-            edits = [field("", "Posición donde se estudia"), field("", height.capitalize() + " en esa posición")]
+            check = W.QCheckBox(f"{label}\n({height})")
+            check.clicked.connect(self._store_events)
+            edits = [editor("Posición donde se estudia, desde popa"),
+                     editor(height.capitalize() + " en esa posición")]
             if kind == "slam":
-                edits.append(field("", "Velocidad relativa a partir de la cual hay impacto"))
+                edits.append(editor("Velocidad relativa a partir de la cual hay impacto"))
             grid.addWidget(check, i, 0)
             for j, edit in enumerate(edits, 1):
-                edit.textEdited.connect(lambda _, c=check: c.setChecked(True))
+                edit.textEdited.connect(lambda _, c=check: (c.setChecked(True), self._store_events()))
                 grid.addWidget(edit, i, j)
-            self.events[kind] = (check, edits)
-        grid.setColumnStretch(4, 1)
+            self.event_editors[kind] = (check, edits)
+        grid.setColumnStretch(0, 1)
         box.addLayout(grid)
-        box.addWidget(_button("Calcular comportamiento", self.compute_sea))
-        self.sea_table = _summary_table()
-        box.addWidget(self.sea_table, 1)
+        box.addStretch()
         return panel
 
-    def _set_cell(self, name, text):
-        self.ship_table.item(cm.COLUMNS.index(name), self.sea_ship.currentIndex()).setText(text)
+    def _row(self):
+        return max(self.ship_table.currentRow(), 0)
 
-    def _select_column(self, n):
-        self.ship_table.setCurrentCell(max(self.ship_table.currentRow(), 0), n)
-        self._show_sea(n)
+    def _set_parameter(self, name, text):
+        rows = range(self.ship_table.rowCount()) if name in SEA_STATE and self.same_sea.isChecked() else [self._row()]
+        for n in rows:
+            self.ship_table.item(n, cm.COLUMNS.index(name)).setText(text)
+        self._sketch(name)
 
-    def _ship_selected(self, row, column, *_):
-        if column >= 0 and column != self.sea_ship.currentIndex():
-            self._show_sea(column)
+    def _share_sea(self, on):
+        if on:
+            values = self._values(self._row())
+            for name in SEA_STATE:
+                self._set_parameter(name, values[name])
+
+    def _store_events(self, *_):
+        self.ship_events[self._row()] = {
+            kind: (check.isChecked(), [e.text() for e in edits]) for kind, (check, edits) in self.event_editors.items()}
+
+    def _usual_events(self, values):
+        """Usual positions. The freeboard and the immersion of the propeller have to be given."""
+        try:
+            L, T = _number(values["L"]), values["T"]
+            speed = .093 * np.sqrt(cm.GRAV * L)           # Ochi's threshold velocity
+        except ValueError:
+            return {kind: (False, [""] * 3) for kind in sk.EVENTS}
+        return {"deck": (False, [f"{L:g}", ""]), "slam": (False, [f"{.9 * L:g}", T, f"{speed:.3g}"]),
+                "prop": (False, ["0", ""])}
+
+    def _values(self, n):
+        items = [self.ship_table.item(n, i) for i in range(len(cm.COLUMNS))]
+        return {c: i.text().strip() if i else "" for c, i in zip(cm.COLUMNS, items)}
+
+    def _cell_selected(self, row, column, old_row=-1, *_):
+        if row < 0 or row >= len(self.ship_events):
+            return
+        if row != old_row:
+            self._show_ship(row)
+        self._sketch(cm.COLUMNS[column] if column >= 0 else None)
 
     def _ship_changed(self, item):
-        if item.column() == self.sea_ship.currentIndex():
-            self._sea_status()
+        if item.row() == self._row() and item.row() < len(self.ship_events) and item.column() < len(cm.HULL):
+            self._sketch(cm.COLUMNS[item.column()])
 
-    def _show_sea(self, n):
-        """Show in the panel the sea, the point and the results of a ship."""
-        self.sea_ship.setCurrentIndex(n)
-        values = dict(zip(cm.COLUMNS, self._texts(n)))
+    def _show_ship(self, n):
+        """Show in the panel the parameters of a ship."""
+        values = self._values(n)
         for name, edit in self.fields.items():
             if name == "Mod":
                 edit.setCurrentIndex(1 if values["Mod"] == "2" else 0)
             else:
                 edit.setText(values[name])
-        old = {e["kind"]: e for e in self.results.events if e["ship"] == n} if self.results else {}
-        try:
-            L, T = (float(values[c].replace(",", ".")) for c in "LT")
-        except ValueError:
-            L, T = 0.0, 0.0
-        # usual positions; the freeboard and the immersion of the propeller have to be given
-        usual = {"deck": [f"{L:g}", ""], "prop": ["0", ""],
-                 "slam": [f"{.9 * L:g}", f"{T:g}", f"{.093 * np.sqrt(cm.GRAV * max(L, 0)):.3g}"]}
-        for kind, (check, edits) in self.events.items():
-            texts = [f"{old[kind][k]:g}" for k in ("x", "height", "velocity")] if kind in old else usual[kind]
-            check.setChecked(kind in old)
+        for kind, (check, edits) in self.event_editors.items():
+            on, texts = self.ship_events[n][kind]
+            check.setChecked(on)
             for edit, text in zip(edits, texts):
                 edit.setText(text)
-        fill_summary(self.sea_table, self.results if self._computed(n) else None, n)
-        self._sea_status()
+        self.point_title.setText(f"Punto de cálculo del buque {n + 1}")
+        self.event_title.setText(f"Sucesos del buque {n + 1}")
+        self.sketch_box.setTitle(f"Buque {n + 1}")
 
-    def _computed(self, n):
-        """True if there are RAOs for the ship as it is now in the table."""
+    def _sketch(self, active=None):
+        """Drawing of the selected ship. While a value is not valid the last drawing is kept."""
         try:
-            row = [float(t.replace(",", ".")) for t in self._texts(n)[:len(cm.HULL)]]
-        except ValueError:
-            return False
-        r = self.results
-        return r is not None and n < len(r.ships) and np.allclose(row, r.ships.table[n, :len(row)], rtol=1e-9)
+            values = {c: _number(text) for c, text in self._values(self._row()).items()}
+            cm.Ships([list(values.values())])
+        except (ValueError, cm.SpraiError):
+            return
+        drawing.draw_ship(self.sketch, values, active)
+        self.sketch_canvas.draw_idle()
 
-    def _sea_status(self):
-        ready = self._computed(self.sea_ship.currentIndex())
-        self.sea_state.setText("RAOs calculadas" if ready else "Sin RAOs para estos datos: se calcularán con las redes")
-
-    def compute_sea(self):
-        """Seakeeping of the selected ship. The networks are used only if the RAOs are missing."""
-        n = self.sea_ship.currentIndex()
-
-        def number(edit, what):
-            try:
-                return float(edit.text().replace(",", "."))
-            except ValueError:
-                raise cm.SpraiError(f"{what}: falta un número.") from None
-
-        def work():
-            wanted = [(kind, *(number(e, sk.EVENTS[kind][0]) for e in edits))
-                      for kind, (check, edits) in self.events.items() if check.isChecked()]
-            ships, old = self.ships(), self.results
-            if old is not None and len(old.ships) == len(ships) and all(map(self._computed, range(len(ships)))):
-                r = sk.recompute(old, cm.Ships(np.hstack([old.ships.table[:, :len(cm.HULL)],
-                                                          ships.table[:, len(cm.HULL):]])))
-            elif not self.folder.text():
-                raise cm.SpraiError("Elige antes la carpeta de pesos.")
-            else:
-                r = program.run(ships, self.folder.text())
-            if old is not None:                           # events of the other ships
-                for e in old.events:
-                    if e["ship"] != n and e["ship"] < len(ships):
-                        sk.add_event(r, e["ship"], e["kind"], e["x"], e["height"], e["velocity"])
-            for event in wanted:
-                sk.add_event(r, n, *event)
-            return r
-
-        r = self.attempt(work)
-        if r is not None:
-            self.show_results(r, n)
-            self.tabs.setCurrentIndex(1)
-
-    def set_ships(self, table):
-        self.ship_table.setColumnCount(0)
+    def set_ships(self, table, events=()):
+        self.ship_events = []
+        self.ship_table.setRowCount(0)
         for row in table:
             self._append(row)
-        self._refresh_ships(0)
+        for e in events:
+            texts = [f"{e[k]:g}" for k in ("x", "height", "velocity")]
+            self.ship_events[e["ship"]][e["kind"]] = (True, texts)
+        rows = [self._values(n) for n in range(len(table))]
+        self.same_sea.setChecked(all(r[c] == rows[0][c] for r in rows for c in SEA_STATE))
+        self._select(0)
 
-    def _refresh_ships(self, n):
-        self.sea_ship.clear()
-        self.sea_ship.addItems([f"Buque {i}" for i in range(self.ship_table.columnCount())])
-        self._select_column(n)
+    def _select(self, n):
+        self.ship_table.setCurrentCell(n, 0)
+        self._show_ship(n)
+        self._sketch()
 
-    def _append(self, row):
-        n = self.ship_table.columnCount()
-        self.ship_table.insertColumn(n)
-        self.ship_table.setHorizontalHeaderItem(n, W.QTableWidgetItem(f"Buque {n}"))
+    def _append(self, row, events=None):
+        n = self.ship_table.rowCount()
+        self.ship_table.insertRow(n)
+        self.ship_table.setVerticalHeaderItem(n, W.QTableWidgetItem(f"Buque {n + 1}"))
         for i, v in enumerate(row):
-            self.ship_table.setItem(i, n, W.QTableWidgetItem(v if isinstance(v, str) else f"{v:.10g}"))
-
-    def _texts(self, column):
-        items = [self.ship_table.item(i, column) for i in range(len(cm.COLUMNS))]
-        return [i.text().strip() if i else "" for i in items]
+            self.ship_table.setItem(n, i, W.QTableWidgetItem(v if isinstance(v, str) else f"{v:.10g}"))
+        self.ship_events.append(events or self._usual_events(self._values(n)))
 
     def add_ship(self):
-        """A copy of the current ship, or the example."""
-        n = self.ship_table.columnCount()
-        self._append(self._texts(max(self.ship_table.currentColumn(), 0)) if n else EXAMPLE)
-        self._refresh_ships(n)
+        """A copy of the current ship."""
+        n = self._row()
+        self._append(list(self._values(n).values()), dict(self.ship_events[n]))
+        self._select(self.ship_table.rowCount() - 1)
 
     def remove_ship(self):
-        n = self.ship_table.columnCount()
-        if n > 1:
-            c = self.ship_table.currentColumn()
-            self.ship_table.removeColumn(c if c >= 0 else n - 1)
-            for i in range(n - 1):
-                self.ship_table.setHorizontalHeaderItem(i, W.QTableWidgetItem(f"Buque {i}"))
-            self._refresh_ships(min(max(c, 0), n - 2))
+        if self.ship_table.rowCount() > 1:
+            n = self._row()
+            del self.ship_events[n]
+            self.ship_table.removeRow(n)
+            for i in range(self.ship_table.rowCount()):
+                self.ship_table.setVerticalHeaderItem(i, W.QTableWidgetItem(f"Buque {i + 1}"))
+            self._select(min(n, self.ship_table.rowCount() - 1))
 
     def ships(self):
         table = []
-        for n in range(self.ship_table.columnCount()):
+        for n in range(self.ship_table.rowCount()):
             row = []
-            for name, text in zip(cm.COLUMNS, self._texts(n)):
+            for name, text in self._values(n).items():
                 try:
-                    row.append(float(text.replace(",", ".")))
+                    row.append(_number(text))
                 except ValueError:
-                    raise cm.SpraiError(f"Buque {n}: {name} no es un número.") from None
+                    raise cm.SpraiError(f"Buque {n + 1}: {name} no es un número.") from None
             table.append(row)
         return cm.Ships(table)
+
+    def events(self):
+        """Events to study, as arguments of seakeeping.add_event."""
+        out = []
+        for n, events in enumerate(self.ship_events):
+            for kind, (on, texts) in events.items():
+                if on:
+                    try:
+                        out.append((n, kind, *map(_number, texts)))
+                    except ValueError:
+                        raise cm.SpraiError(f"Buque {n + 1}, {sk.EVENTS[kind][0].lower()}: falta un número "
+                                            f"({sk.EVENTS[kind][1]}, posición o velocidad).") from None
+        return out
 
     def import_ships(self):
         path = W.QFileDialog.getOpenFileName(self, "Fichero de buques", "", "CSV (*.csv)")[0]
@@ -477,9 +518,16 @@ class Window(W.QMainWindow):
         if not self.folder.text():
             self.tabs.setCurrentIndex(0)
             return self.error("Elige antes la carpeta de pesos.")
-        r = self.attempt(lambda: program.run(self.ships(), self.folder.text()))
+        r = self.attempt(self._compute)
         if r is not None:
-            self.show_results(r)
+            self.show_results(r, self._row())
+
+    def _compute(self):
+        events = self.events()
+        r = program.run(self.ships(), self.folder.text())
+        for event in events:
+            sk.add_event(r, *event)
+        return r
 
     ## 3. results --------------------------------------------------------------------------------
     def _results_tab(self):
@@ -581,13 +629,12 @@ class Window(W.QMainWindow):
         self.results = r
         self.ship.blockSignals(True)
         self.ship.clear()
-        self.ship.addItems([f"Buque {i}  (L = {L:g} m, Fn = {fn:g})"
+        self.ship.addItems([f"Buque {i + 1}  (L = {L:g} m, Fn = {fn:g})"
                             for i, (L, fn) in enumerate(zip(r.ships.L, r.ships.Fn))])
         self.ship.setCurrentIndex(ship)
         self.ship.blockSignals(False)
         self.notice.setText("\n".join("⚠ " + w for w in r.warnings) or f"Calculado el {r.date}, sin avisos.")
         self.tabs.setCurrentIndex(2)
-        self._show_sea(ship)
         self.draw()
 
     def draw(self, *_):
@@ -711,7 +758,7 @@ class Window(W.QMainWindow):
                                              "Caso de SPRAI (*.npz)")[0]
         r = self.attempt(sv.load_case, path) if path else None
         if r is not None:
-            self.set_ships(r.ships.table)
+            self.set_ships(r.ships.table, r.events)
             self.show_results(r)
 
 

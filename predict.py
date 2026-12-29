@@ -307,8 +307,6 @@ def _run(models, base):
             axis, rest = out.split("_")
             part, heading = rest.split("@")
             h, i = int(np.where(cm.ANGLES == int(heading))[0][0]), _AXIS_INDEX[axis]
-            if (i, int(heading)) in cm.SWAP_SIN_COS:
-                part = "sin" if part == "cos" else "cos"
             F[:, h, :, i] += y[:, h, :, k] * (1j if part == "sin" else 1.0)
     return A, D, F
 
@@ -378,6 +376,6 @@ def predict(ships, folder, results):
         for s, i in enumerate(idx):
             bad = int((~valid[s]).sum())
             if bad:
-                r.warnings.append(f"Buque {i}: {bad} de {valid[s].size} puntos tienen una frecuencia "
+                r.warnings.append(f"Buque {i + 1}: {bad} de {valid[s].size} puntos tienen una frecuencia "
                                   f"de encuentro no válida (marcada como {cm.INVALID_FREQ:g}).")
     return r

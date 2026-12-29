@@ -92,42 +92,67 @@ def test_whole_case(window, weights, tmp_path, monkeypatch):  # noqa: F811
     assert not w.errors
 
 
-def test_seakeeping_panel(window, weights, monkeypatch):  # noqa: F811
+def test_parameters_of_each_ship(window, weights):  # noqa: F811
     w = window
     w.set_folder(weights)
     w.set_ships(cm.read_inputs(os.path.join(ROOT, "input_example.csv")).table)
-    assert w.sea_table.rowCount() == 0 and "Sin RAOs" in w.sea_state.text()
-    w.ship_table.setCurrentCell(0, 2)                    # the panel follows the selected ship
-    assert w.sea_ship.currentIndex() == 2 and w.fields["Dir"].text() == "170"
-    w._select_column(1)
-    w.compute_sea()                                      # no RAOs yet: the networks are used
-    first = w.results
-    assert w.tabs.currentIndex() == 1 and w.sea_state.text() == "RAOs calculadas"
+    column = cm.COLUMNS.index
 
-    calls = []
-    monkeypatch.setattr(gui.program, "run", lambda *a: calls.append(a))
-    w.fields["Hs"].setText("6")
-    w.fields["Hs"].textEdited.emit("6")
-    w.events["deck"][1][1].setText("5")
-    w.events["deck"][0].setChecked(True)
-    w.compute_sea()
-    assert not calls and not w.errors                    # only the sea has changed
-    np.testing.assert_allclose(w.results.mov_sig[1], 2 * first.mov_sig[1])
-    np.testing.assert_allclose(w.results.mov_sig[0], first.mov_sig[0])
-    assert w.sea_table.rowCount() == 23 and [e["ship"] for e in w.results.events] == [1]
-    w._select_column(0)
-    assert w.sea_table.rowCount() == 21
-    w.compute_sea()                                      # the events of the other ship are kept
-    assert [e["ship"] for e in w.results.events] == [1]
+    def write(edit, text):
+        edit.setText(text)
+        edit.textEdited.emit(text)
+    w.ship_table.setCurrentCell(2, 0)                    # the panel follows the selected ship
+    assert w.fields["Dir"].text() == "170" and w.sketch_box.title() == "Buque 3"
+    assert not w.same_sea.isChecked()                    # this file has different seas
+    write(w.fields["Hs"], "2,5")
+    write(w.fields["Xp"], "50")
+    assert [w.ship_table.item(n, column("Hs")).text() for n in range(3)] == ["3", "3", "2,5"]
+    w.same_sea.click()
+    write(w.fields["Tp"], "9")
+    s = w.ships()
+    assert s.Hs.tolist() == [2.5] * 3 and s.Tp.tolist() == [9] * 3 and s.Dir.tolist() == [170] * 3
+    assert s.Xp.tolist() == [84.98, 150, 50]             # the point belongs to each ship
 
-    w.events["prop"][0].setChecked(True)
-    w.compute_sea()
-    assert "Emersión" in w.errors.pop()
-    w.events["prop"][0].setChecked(False)
-    w.ship_table.item(1, 0).setText("26")                # another hull: the networks are needed
-    assert "Sin RAOs" in w.sea_state.text()
-    w.compute_sea()
-    assert len(calls) == 1
+    w.ship_table.setCurrentCell(1, 0)
+    check, edits = w.event_editors["deck"]
+    write(edits[1], "5")
+    assert check.isChecked()
+    w.ship_table.setCurrentCell(0, 0)
+    assert not check.isChecked() and edits[1].text() == ""
+    w.compute()
+    assert not w.errors and [(e["ship"], e["height"]) for e in w.results.events] == [(1, 5)]
+    w.ship.setCurrentIndex(1)
+    w.views.setCurrentIndex(w.views.count() - 1)
+    assert w.sum_table.rowCount() == 23
+
+    w.set_ships(w.results.ships.table, w.results.events)  # as when a case is opened
+    assert w.same_sea.isChecked() and w.events() == [(1, "deck", 175, 5, 0)]
+    w.ship_table.setCurrentCell(0, 0)
+    w.remove_ship()                                      # events stay with their ship
+    assert w.events() == [(0, "deck", 175, 5, 0)]
+    w.add_ship()
+    assert len(w.events()) == 2 and w.ship_table.verticalHeaderItem(1).text() == "Buque 2"
+    write(w.event_editors["prop"][1][0], "3")
+    w.compute()
+    assert "Buque 3, emersión" in w.errors.pop()
+
+
+def test_drawing_follows_the_ship(window):
+    def texts():
+        return {t.get_text(): t.get_color() for ax in window.sketch.axes for t in ax.texts}
+    window.ship_table.setCurrentCell(0, cm.COLUMNS.index("T"))
+    assert texts()["T = 9.5 m"] == gui.drawing.ACTIVE and texts()["Cf = 0.711"] == gui.drawing.INK
+    window.ship_table.item(0, 2).setText("8,2")
+    assert "T = 8.2 m" in texts()
+    window.ship_table.item(0, 2).setText("x")            # the last drawing is kept
+    assert "T = 8.2 m" in texts()
+    # the waterplane and the section have the area of their coefficients
+    for c in (.48, .63, .8, .95, .99):
+        if c > .6:
+            x, y = gui.drawing._both_ends(c, 1, .25)
+            assert abs(np.trapezoid(y, x) - c) < .01
+        t, z = gui.drawing._curve(c)
+        assert abs(np.trapezoid(z, t) - c) < .01
 
 
 def test_format_dialog(window):
@@ -147,9 +172,9 @@ def test_errors_are_shown(window, tmp_path):
     window.set_folder(str(tmp_path))
     window.compute()
     assert "Faltan 18 redes" in window.errors.pop()
-    window.ship_table.item(1, 0).setText("ancho")
+    window.ship_table.item(0, 1).setText("ancho")
     window.compute()
-    assert window.errors.pop() == "Buque 0: B no es un número."
+    assert window.errors.pop() == "Buque 1: B no es un número."
     window.add_ship()
     window.remove_ship()
-    assert window.ship_table.columnCount() == 1 and cm.COLUMNS
+    assert window.ship_table.rowCount() == 1

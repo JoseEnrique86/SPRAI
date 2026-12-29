@@ -1,5 +1,4 @@
 """Seakeeping computation: RAOs, wave spectrum, spectral moments and seakeeping magnitudes."""
-import dataclasses
 import math
 
 import numpy as np
@@ -28,12 +27,15 @@ def translate_matrix(a, b, M):
     return np.swapaxes(T, -1, -2) @ M @ T
 
 
-def translate_forces(a, b, F, sign=None):
-    """Move wave loads [...,6] from point a to point b. See cm.MOMENT_SHIFT_SIGN."""
-    sign = cm.MOMENT_SHIFT_SIGN if sign is None else sign
+def translate_forces(a, b, F):
+    """Move wave loads [...,6] from point a to point b.
+
+    The moment about b of forces f applied at points q is the sum of (q - b) x f. As
+    q - b = (q - a) - (b - a), M_b = M_a - (b - a) x F.
+    """
     r = np.asarray(b, dtype=float) - np.asarray(a, dtype=float)
     out = np.array(F)
-    out[..., 3:] = F[..., 3:] + sign * np.cross(np.broadcast_to(r, F[..., :3].shape), F[..., :3])
+    out[..., 3:] = F[..., 3:] - np.cross(np.broadcast_to(r, F[..., :3].shape), F[..., :3])
     return out
 
 
@@ -133,9 +135,6 @@ def _integrate(y, w, valid):
     return np.where(ok, area, 0.0).sum(-1)
 
 
-ENERGY_WARNING = "en estos rumbos solo se integra parte de la energía del oleaje"
-
-
 def spectral_moments(r):
     """Moments of order 0, 2 and 4 of the motion spectra [s,h,i].
 
@@ -153,8 +152,8 @@ def spectral_moments(r):
     for s in range(len(r.ships)):
         low = [f"{a}° ({100 * e:.0f} %)" for a, e in zip(cm.ANGLES, r.energy[s]) if e < 0.95]
         if low:
-            r.warnings.append(f"Buque {s}: {ENERGY_WARNING}, y los movimientos quedan por debajo "
-                              "de lo real: " + ", ".join(low) + ".")
+            r.warnings.append(f"Buque {s + 1}: en estos rumbos solo se integra parte de la energía del "
+                              "oleaje, y los movimientos quedan por debajo de lo real: " + ", ".join(low) + ".")
     return r
 
 
@@ -199,18 +198,6 @@ def compute(r):
     for step in (compute_raos, wave_spectrum, spectral_moments, magnitudes):
         step(r)
     return r
-
-
-def recompute(r, ships):
-    """New results for other sea states or calculation points, without evaluating the networks.
-
-    ships must have the hulls and speeds of r.
-    """
-    n = len(cm.HULL)
-    if not np.array_equal(ships.table[:, :n], r.ships.table[:, :n]):
-        raise cm.SpraiError("El buque ha cambiado: hay que volver a calcular con las redes.")
-    kept = [w for w in r.warnings if ENERGY_WARNING not in w]
-    return compute(dataclasses.replace(r, ships=ships, warnings=kept, events=[]))
 
 
 ################################################################################################

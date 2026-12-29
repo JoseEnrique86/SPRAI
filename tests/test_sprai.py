@@ -108,8 +108,34 @@ def test_translations_are_consistent():
     np.testing.assert_allclose(sk.translate_matrix(b, a, sk.translate_matrix(a, b, M)), M)
     # same force: M_a X_a = F_a  <=>  M_b X_b = F_b, with the moment moved as M_b = M_a - r x F
     Xa = sk.translate_raos(b, a, Xb)
-    np.testing.assert_allclose(sk.translate_matrix(a, b, M) @ Xb, sk.translate_forces(a, b, M @ Xa, -1))
+    np.testing.assert_allclose(sk.translate_matrix(a, b, M) @ Xb, sk.translate_forces(a, b, M @ Xa))
     np.testing.assert_allclose(sk.translate_forces(b, a, sk.translate_forces(a, b, Fa)), Fa)
+
+
+def test_moments_of_applied_forces():
+    # the moment about each point, from its definition: sum of (q - point) x f
+    rng = np.random.default_rng(1)
+    q, f, a, b = rng.normal(size=(20, 3)), rng.normal(size=(20, 3)), rng.normal(size=3), rng.normal(size=3)
+
+    def loads(point):
+        return np.concatenate([f.sum(0), np.cross(q - point, f).sum(0)])
+    np.testing.assert_allclose(sk.translate_forces(a, b, loads(a)), loads(b))
+    # S175: an upward force amidships, 2.52 m ahead of the centre of buoyancy, raises the bow
+    up = sk.translate_forces([87.5, 0, 0], [84.98, 0, -4.2], np.array([0, 0, 1000., 0, 0, 0]))
+    np.testing.assert_allclose(up[3:], [0, -2520, 0], atol=1e-9)      # positive pitch: bow down
+
+
+def test_each_load_uses_its_own_network(weights):
+    folder_nets = {n.name: (n, s) for n, s in prd.load_models(weights, "fn0")}
+    r = run(weights, ship())
+    L, T, w = 175, 9.5, cm.FREQUENCIES1
+    x = np.array([[25.4 / L, T / L, .572, .711, .97, .9, 84.98 / L, -4.2 / T, v] for v in w])
+    k, w2 = r.w[0] ** 2 / cm.GRAV, r.w[0] ** 2
+    for i, name, heads, scale in ((4, "MeY_{}.h5", range(7), r.ships.Iyy[0] * w2 * k),
+                                  (0, "FeX_{}_90.h5", [3], r.ships.mass[0] * w2)):
+        c, s = (folder_nets[name.format(p)][0].predict(x) for p in ("Cos", "Sin"))
+        for column, h in enumerate(heads):
+            np.testing.assert_allclose(r.F[0, h, :, i], (c + 1j * s)[:, column] * scale)
 
 
 def test_occurrences_use_the_period():
@@ -199,12 +225,12 @@ def test_saved_files_and_reopened_case(weights, tmp_path):
     folder = sv.save_all(r, str(tmp_path), "caso")
     assert sv.save_all(r, str(tmp_path), "caso") == folder + "_2"      # nothing is overwritten
     for s in range(3):
-        text = open(os.path.join(folder, "RAOs", f"RAOS_ship_{s}.csv")).read()
+        text = open(os.path.join(folder, "RAOs", f"RAOS_ship_{s + 1}.csv")).read()
         t = np.array([[float(x) for x in line.split(";")]
                       for line in text.split("RAO SWAY:\n")[1].split("\n")[1:31]])
         np.testing.assert_allclose(t[:, 0], r.w[s])
         np.testing.assert_allclose(t[:, 1:].T, np.abs(r.rao[s, :, :, 1]))
-        text = open(os.path.join(folder, "Seakeeping magnitudes", f"Movements_ship_{s}.csv")).read()
+        text = open(os.path.join(folder, "Seakeeping magnitudes", f"Movements_ship_{s + 1}.csv")).read()
         v = [float(x) for x in text.split("RMS acceleration Sway:\n")[1].split("\n")[1].split(";")]
         np.testing.assert_allclose(v, r.acc_rms[s, :, 1])
     back = sv.load_case(os.path.join(folder, sv.CASE_NAME))
@@ -213,15 +239,13 @@ def test_saved_files_and_reopened_case(weights, tmp_path):
     assert back.networks == r.networks and back.warnings == r.warnings
 
 
-def test_wamit_files_satisfy_the_equation_of_motion(weights, tmp_path, monkeypatch):
-    # with the moments moved as M_b = M_a - r x F the set of files is consistent by itself
-    monkeypatch.setattr(cm, "MOMENT_SHIFT_SIGN", -1.0)
+def test_wamit_files_satisfy_the_equation_of_motion(weights, tmp_path):
     r = run(weights, ship(Xp=150, Zp=5, Yp=2), ship(Fn=.2, Xb=80))
     folder = os.path.join(sv.save_all(r, str(tmp_path), formats=["wamit"]), "WAMIT")
     p = sk.points(r.ships)
     M = sk.translate_matrix(p["cg"], p["origin"], sk.mass_matrix(r.ships)) / cm.RHO
-    for s, base in ((0, "buque_0"), (1, "buque_1_rumbo_000"), (1, "buque_1_rumbo_150")):
-        C = np.loadtxt(os.path.join(folder, f"buque_{s}.hst"))[:, 2].reshape(6, 6) * cm.GRAV
+    for s, base in ((0, "buque_1"), (1, "buque_2_rumbo_000"), (1, "buque_2_rumbo_150")):
+        C = np.loadtxt(os.path.join(folder, f"buque_{s + 1}.hst"))[:, 2].reshape(6, 6) * cm.GRAV
         one, three, four = (np.loadtxt(os.path.join(folder, base + e)) for e in (".1", ".3", ".4"))
         np.testing.assert_allclose(three[:, 3] * np.exp(1j * np.radians(three[:, 4])),
                                    three[:, 5] + 1j * three[:, 6], atol=1e-5 * three[:, 3].max())
@@ -249,7 +273,7 @@ def test_hydrostar_phases_of_a_ship_that_follows_the_wave(weights, tmp_path):
     # wave exp(-ikx - iwt): the water moves (-i, 0, 1) and the slope is -ik (bow down: +ik)
     r.rao[0, 6] = np.stack([-1j * np.ones(30), 0 * k, 1 + 0 * k, 0 * k, 1j * k, 0 * k], -1)
     folder = os.path.join(sv.save_all(r, str(tmp_path), formats=["hydrostar"]), "HydroStar")
-    lines = open(os.path.join(folder, "buque_0_RAO.DAT")).read().split("\n")
+    lines = open(os.path.join(folder, "buque_1_RAO.DAT")).read().split("\n")
     assert lines[1].split() == ["7", "30"] and lines[3 + 33 * 6].strip() == "180.000"
     v = np.array([line.split() for line in lines[5 + 33 * 6:35 + 33 * 6]], float)
     assert (np.diff(v[:, 0]) > 0).all()
@@ -257,7 +281,7 @@ def test_hydrostar_phases_of_a_ship_that_follows_the_wave(weights, tmp_path):
     np.testing.assert_allclose(v[:, [7, 8]], [[1, 0]] * 30)                        # heave
     np.testing.assert_allclose(v[:, 11], np.degrees(np.sort(k)), atol=1e-4)        # pitch
     np.testing.assert_allclose(v[:, 12], 270)
-    text = open(os.path.join(folder, "buque_0_coeficientes.out")).read()
+    text = open(os.path.join(folder, "buque_1_coeficientes.out")).read()
     A = sv.at_origin(r)[0][0, 0, np.argmin(r.w[0])]
     block = text.split("Added-mass matrix")[1].split("\n")[2:8]
     np.testing.assert_allclose([[float(x) for x in b.split()[1:]] for b in block], A, rtol=1e-4)

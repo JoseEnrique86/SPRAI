@@ -9,7 +9,7 @@ import numpy as np
 ################################################################################################
 #                                     CONSTANTS                                                #
 ################################################################################################
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 
 RHO = 1025.0    # fluid density [kg/m3]
 GRAV = 9.8065   # gravity acceleration [m/s2]
@@ -44,13 +44,6 @@ MIN_ENCOUNTER = 1.0
 PEAK_PARAM = 3.3        # JONSWAP peak parameter
 STORM_SECONDS = 10800   # duration used for the maximum expected movement [s]
 SPECTRA = {1: "Pierson-Moskowitz", 2: "JONSWAP"}
-
-# --- Conventions kept from the first version, pending confirmation -----------------------------
-# Loads whose sine and cosine networks are exchanged, as (degree of freedom, heading).
-SWAP_SIN_COS = [(4, 0), (4, 30), (0, 90)]
-# Sign of r x F when the wave moments are moved from the origin to the centre of buoyancy.
-# +1: as in the first version.  -1: M_B = M_A - r x F, with r = B - A.
-MOMENT_SHIFT_SIGN = +1.0
 
 ################################################################################################
 #                                     NAMES                                                    #
@@ -102,7 +95,7 @@ class Ships:
 
     def _check(self):
         for i, row in enumerate(self.table):
-            where = f"Buque {i}: "
+            where = f"Buque {i + 1}: "
             if not np.all(np.isfinite(row)):
                 bad = [c for c, v in zip(COLUMNS, row) if not np.isfinite(v)]
                 raise SpraiError(where + "falta un valor numérico en " + ", ".join(bad))
@@ -125,10 +118,10 @@ class Ships:
                 values["Fn"] = self.Fn[i]
             for name, value in values.items():
                 if name in limits and not limits[name][0] <= value <= limits[name][1]:
-                    out.append(f"Buque {i}: {name} = {value:.3g} está fuera del rango de "
+                    out.append(f"Buque {i + 1}: {name} = {value:.3g} está fuera del rango de "
                                f"entrenamiento ({limits[name][0]:g} a {limits[name][1]:g}).")
             if self.Xb[i] < 0:
-                out.append(f"Buque {i}: Xb es negativo. Se mide desde popa, no desde la "
+                out.append(f"Buque {i + 1}: Xb es negativo. Se mide desde popa, no desde la "
                            "sección media.")
         return out
 
@@ -150,11 +143,11 @@ def read_inputs(path):
     table = []
     for n, row in enumerate(rows[1:]):
         if len(row) != len(COLUMNS):
-            raise SpraiError(f"Buque {n}: se esperaban {len(COLUMNS)} columnas y hay {len(row)}.")
+            raise SpraiError(f"Buque {n + 1}: se esperaban {len(COLUMNS)} columnas y hay {len(row)}.")
         try:
             values = [float(c.replace(",", ".") if delimiter == ";" else c) for c in row]
         except ValueError as e:
-            raise SpraiError(f"Buque {n}: hay un valor que no es un número ({e}).") from None
+            raise SpraiError(f"Buque {n + 1}: hay un valor que no es un número ({e}).") from None
         table.append([values[k] for k in order])
     return Ships(table)
 

@@ -9,7 +9,7 @@ Las redes predicen los coeficientes hidrodinámicos (masa añadida, amortiguamie
 ## Uso
 
 1. **Redes:** elige la carpeta con los ficheros `.h5`. El programa indica cuáles son correctos, cuáles faltan y cuáles no encajan.
-2. **Buque y mar:** rellena los datos o importa un CSV como `input_example.csv`, y pulsa *Calcular*. El panel de la derecha define la mar, el punto de cálculo y los sucesos (embarque de agua, slamming y emersión de la hélice) del buque seleccionado. *Calcular comportamiento* parte de las RAOs ya calculadas y solo usa las redes si el buque ha cambiado.
+2. **Buque y mar:** cada fila de la tabla es un buque; también se importan de un CSV como `input_example.csv`. *Parámetros de cálculo* define la mar, el punto de cálculo y los sucesos (embarque de agua, slamming y emersión de la hélice) del buque seleccionado, y el dibujo muestra sus parámetros. Después, pulsa *Calcular*.
 3. **Resultados:** una ventana para los 6 movimientos, otra para las fuerzas y otras para la masa añadida y el amortiguamiento, siempre de 6 en 6. Doble clic en una gráfica la amplía. *Guardar resultados* crea una carpeta nueva con los formatos elegidos y un `caso.npz`, que se puede volver a abrir.
 
 El ejecutable de Windows se genera en GitHub Actions (*Windows executable*, archivo `SPRAI-windows`). Se descomprime y se abre `SPRAI.exe`; no hace falta instalar Python.
@@ -64,6 +64,7 @@ Cada resultado guarda en `informe.json` la huella SHA-256 de los ficheros usados
 | `seakeeping.py` | RAOs, espectros y magnitudes de comportamiento |
 | `save.py` | Guardado y reapertura de resultados |
 | `gui.py` | Interfaz |
+| `drawing.py` | Dibujo del buque con sus parámetros |
 | `main.py` | Arranque |
 | `tools/random_weights.py` | Crea redes con pesos aleatorios, solo para probar el programa |
 
