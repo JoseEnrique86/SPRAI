@@ -8,8 +8,8 @@ Las redes predicen los coeficientes hidrodinámicos (masa añadida, amortiguamie
 
 ## Uso
 
-1. **Redes:** elige la carpeta con los ficheros `.h5`. El programa indica cuáles son correctos, cuáles faltan y cuáles no encajan.
-2. **Buque y mar:** cada fila de la tabla es un buque; también se importan de un CSV como `input_example.csv`. *Parámetros de cálculo* define la mar, el punto de cálculo y los sucesos (embarque de agua, slamming y emersión de la hélice) del buque seleccionado, y el modelo 3D muestra sus parámetros: se gira arrastrando y se acerca con la rueda. Después, pulsa *Calcular*.
+1. **Inicio y Redes:** presenta el programa y permite elegir las redes. Elige la carpeta con los ficheros `.h5`. El programa indica cuáles son correctos, cuáles faltan y cuáles no encajan.
+2. **Buque y mar:** cada fila de la tabla es un buque; también se importan de un CSV como `input_example.csv`. *Parámetros de cálculo* define la mar, el punto de cálculo y los sucesos (embarque de agua, slamming y emersión de la hélice) del buque seleccionado, cada uno con las coordenadas X, Y, Z del punto que se estudia, y el modelo 3D muestra sus parámetros: se gira arrastrando y se acerca con la rueda. Después, pulsa *Calcular*.
 3. **Resultados:** una ventana para los 6 movimientos, otra para las fuerzas y otras para la masa añadida y el amortiguamiento, siempre de 6 en 6. Doble clic en una gráfica la amplía. *Guardar resultados* crea una carpeta nueva con los formatos elegidos y un `case.npz`, que se puede volver a abrir.
 
 El programa se abre en inglés. El botón de arriba a la derecha lo cambia a español, y el idioma elegido se recuerda.
@@ -49,7 +49,8 @@ Cada resultado guarda en `report.json` la huella SHA-256 de los ficheros usados,
 
 ## Convenios
 
-- Las coordenadas X se miden desde popa, y las Z desde la flotación, positivas hacia arriba.
+- Las coordenadas X se miden desde popa, las Y desde crujía, positivas a babor, y las Z desde la flotación, positivas hacia arriba.
+- En los sucesos, la Z del punto da su altura sobre el agua: positiva (francobordo) para el embarque de agua y negativa (calado o inmersión) para el slamming y la hélice. El slamming cuenta los impactos con velocidad relativa mayor que la de Ochi, 0,093·√(g·L), que se calcula con la eslora.
 - Rumbo 180° es mar de proa y 0° mar de popa.
 - Las frecuencias de `common.py` corresponden a un buque de eslora unidad. A escala real se escala la longitud de onda con la eslora.
 - Con velocidad de avance, la ecuación del movimiento, las velocidades y las aceleraciones usan la frecuencia de encuentro.
@@ -67,6 +68,7 @@ Cada resultado guarda en `report.json` la huella SHA-256 de los ficheros usados,
 | `save.py` | Guardado y reapertura de resultados |
 | `gui.py` | Interfaz |
 | `drawing.py` | Modelo 3D del buque con sus parámetros |
+| `logo.py` | Logo del programa e icono del ejecutable |
 | `lang.py` | Textos en inglés y español |
 | `main.py` | Arranque |
 | `tools/random_weights.py` | Crea redes con pesos aleatorios, solo para probar el programa |

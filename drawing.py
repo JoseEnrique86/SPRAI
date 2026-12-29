@@ -16,6 +16,7 @@ from common import GRAV
 from lang import tr
 
 INK, QUIET, LINE, WAVE, ACTIVE = "#16212b", "#5b6873", "#3f5363", "#1f6fc4", "#d4500c"
+EVENT = "#b0186a"
 RED, HULL, DECK, HOUSE, HATCH, FUNNEL, SEA = "#a8402f", "#2f4a63", "#7f9286", "#eef0ee", "#b9a88a", "#d98a2b", "#8fc3e6"
 HOME = (303.0, 23.0)            # azimuth and elevation of the camera [deg]
 
@@ -131,11 +132,13 @@ class View:
         self.azimuth, self.elevation = HOME
         self.zoom = 1.0
         self.ship = self.active = None
+        self.points = []
 
-    def show(self, v, active=None):
+    def show(self, v, active=None, points=()):
+        """points: other points of the ship to mark, as (name, (x, y, z))."""
         if self.ship is None or self.ship.v != v:
             self.ship = Hull(v)
-        self.active = active
+        self.active, self.points = active, list(points)
         self.draw()
 
     def turn(self, azimuth, elevation):
@@ -223,6 +226,7 @@ class View:
         self._superstructure(6, body if body == 1 else .14)
         self._dimensions()
 
+        self.extent += [place for _, place in self.points]
         self._waves()
         self._fit()
         self._labels()
@@ -232,7 +236,7 @@ class View:
         p = self.project(self.extent)
         low, high = p.min(0), p.max(0)
         width, height = self.figure.get_size_inches()
-        left, right, bottom, top = .07, .93, .13, .84
+        left, right, bottom, top = .07, .93, .2 if self.points else .13, .84
         scale = max((high[0] - low[0]) / (right - left) / width, (high[1] - low[1]) / (top - bottom) / height) / self.zoom
         x, y = (low + high) / 2 - scale * np.array([width * ((left + right) / 2 - .5),
                                                       height * ((bottom + top) / 2 - .5)])
@@ -341,6 +345,15 @@ class View:
                              fontsize=8.5, color=colour, fontweight="bold" if on else "normal", ha="center", va="center",
                              zorder=12, bbox=dict(fc="white", ec=colour, lw=.8, boxstyle="round,pad=.3"),
                              arrowprops=dict(arrowstyle="-", color=colour, lw=1.3 if on else .8, shrinkB=3))
+        # and another one under it for the points of the events
+        for k, (name, place) in enumerate(sorted(self.points, key=lambda p: self.project(p[1])[0])):
+            xy = self.project(place)
+            self.ax.plot(*xy, "D", ms=6, color=EVENT, mec="white", mew=1, zorder=11)
+            self.ax.annotate(f"{name}\n({place[0]:g}, {place[1]:g}, {place[2]:g}) m", xy, xycoords="data",
+                             xytext=((k + .5) / len(self.points), .125), textcoords="axes fraction", fontsize=8.5,
+                             color=EVENT, ha="center", va="center", zorder=12,
+                             bbox=dict(fc="white", ec=EVENT, lw=.8, boxstyle="round,pad=.3"),
+                             arrowprops=dict(arrowstyle="-", color=EVENT, lw=.8, shrinkB=3))
         texts = [(f"{n} = {v[n]:g}", n) for n in ("Cb", "Cf", "Cm", "CC")]
         texts.append((f"Fn = {v['Fn']:g}   ({v['Fn'] * math.sqrt(GRAV * v['L']):.3g} m/s)", "Fn"))
         for k, (text, name) in enumerate(texts):

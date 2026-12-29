@@ -293,15 +293,41 @@ def test_events_of_a_ship_that_follows_the_wave(weights):
     r.rao[:] = 0                                         # fixed ship: relative motion = wave
     m0, m2 = sk.relative_moments(r, 0, 175.0)
     np.testing.assert_allclose(m0, r.energy[0] * m0.max(), rtol=1e-6)
-    e = sk.add_event(r, 0, "deck", 175, 3)
+    e = sk.add_event(r, 0, "deck", 175, 0, 3)
     np.testing.assert_allclose(e["probability"], np.exp(-4.5 / m0))
     np.testing.assert_allclose(e["per_hour"], 3600 * np.exp(-4.5 / m0) * np.sqrt(m2 / m0) / 2 / np.pi)
     k = r.w[0] ** 2 / cm.GRAV                            # head waves, bow following the wave
     r.rao[0, 6, :, 2] = np.exp(-1j * k * 87.5)
     assert sk.relative_moments(r, 0, 175.0)[0][6] < 1e-20
-    assert sk.add_event(r, 0, "slam", 175, 3, 2)["probability"][6] == 0
-    with pytest.raises(cm.SpraiError, match="freeboard"):
-        sk.add_event(r, 0, "deck", 175, 0)
+    assert sk.add_event(r, 0, "slam", 175, 0, -3)["probability"][6] == 0
+    for kind, z, word in (("deck", 0, "positive"), ("slam", 3, "negative"), ("prop", 3, "negative")):
+        with pytest.raises(cm.SpraiError, match=word):
+            sk.add_event(r, 0, kind, 175, 0, z)
+
+
+def test_transverse_position_of_an_event(weights):
+    r = run(weights, ship(Fn=.1))
+    k, beam = r.w[0] ** 2 / cm.GRAV, 3                   # waves towards port, at 90 degrees
+    assert cm.ANGLES[beam] == 90
+    r.rao[:] = 0
+    r.rao[0, beam, :, 2] = np.exp(1j * k * 10)           # the port side follows the wave, the other one does not
+    x = r.ships.L[0] / 2
+    assert sk.relative_moments(r, 0, x, 10.0)[0][beam] < 1e-20 < sk.relative_moments(r, 0, x, -10.0)[0][beam]
+    r.rao[:] = 0
+    r.rao[0, beam, :, 3] = 1                             # positive roll raises the port side
+    r.rao[0, beam, :, 2] = np.exp(1j * k * 10) - (10 - r.ships.Yp[0])
+    assert sk.relative_moments(r, 0, x, 10.0)[0][beam] < 1e-20
+
+
+def test_event_of_an_old_case(weights, tmp_path):
+    r = run(weights, ship())
+    e = sk.add_event(r, 0, "slam", 157.5, 0, -9.5)
+    assert e["velocity"] == pytest.approx(.093 * np.sqrt(9.81 * 175), rel=1e-3)
+    del e["y"], e["z"]
+    e["height"] = 9.5
+    path = str(tmp_path / "case.npz")
+    sv.save_case(r, path)
+    assert [sv.load_case(path).events[0][c] for c in "xyz"] == [157.5, 0, -9.5]
 
 
 def test_command_line(weights, tmp_path, capsys):
@@ -336,7 +362,7 @@ def test_every_text_is_translated():
     import ast
     import glob
     import string
-    used = {x for pair in sk.EVENTS.values() for x in pair} | set(sv.WAMIT_NOTES + sv.HYDROSTAR_NOTES)
+    used = {x for pair in sk.EVENTS.values() for x in pair[:2]} | set(sv.WAMIT_NOTES + sv.HYDROSTAR_NOTES)
     for path in glob.glob(os.path.join(ROOT, "*.py")):
         for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
             # tr("...") and the stored messages ["...", dict(...)]
@@ -346,8 +372,9 @@ def test_every_text_is_translated():
                 first = node.elts[0]
             else:
                 continue
-            if isinstance(first, ast.Constant):
-                used.add(first.value)
+            for text in (first.body, first.orelse) if isinstance(first, ast.IfExp) else (first,):
+                if isinstance(text, ast.Constant):
+                    used.add(text.value)
     from lang import ES
     assert used - set(ES) == set()
 

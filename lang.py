@@ -81,7 +81,6 @@ ES = {
     "draught": "calado",
     "Propeller emergence": "Emersión de la hélice",
     "immersion": "inmersión",
-    "{event}: {height} must be greater than zero.": "{event}: {height} debe ser mayor que cero.",
     """Reference point of matrices, loads and RAOs: midship, centreline and waterline.
 Phase of the incident wave measured at that same point. Heading: 180 = head seas, 0 = following seas.
 Water of density {rho:g} kg/m3, gravity {g:g} m/s2, infinite depth.
@@ -196,7 +195,6 @@ Frecuencia de la ola y de encuentro [rad/s] de los buques con velocidad:
     "RMS acceleration": "Aceleración RMS",
     "Subjective magnitude (SM)": "Magnitud subjetiva (SM)",
     "Motion sickness incidence (MSI) after 2 h": "Índice de mareo (MSI) a las 2 h",
-    "{event} at X = {x:g} m": "{event} en X = {x:g} m",
     "probability": "probabilidad",
     "events": "sucesos",
     "Wave energy considered": "Energía del oleaje considerada",
@@ -239,17 +237,9 @@ Frecuencia de la ola y de encuentro [rad/s] de los buques con velocidad:
     "Spectrum": "Espectro",
     "Direction [°]": "Dirección [°]",
     "The same sea for all the ships": "La misma mar para todos los buques",
-    "X from\nstern [m]": "X desde\npopa [m]",
-    "Height\n[m]": "Altura\n[m]",
-    "Velocity\n[m/s]": "Velocidad\n[m/s]",
-    "Position studied, from the stern": "Posición donde se estudia, desde popa",
-    "{height} at that position": "{height} en esa posición",
-    "Relative velocity above which there is an impact": "Velocidad relativa a partir de la cual hay impacto",
     "Calculation point of ship {n}": "Punto de cálculo del buque {n}",
     "Events of ship {n}": "Sucesos del buque {n}",
     "Ship {n}: {name} is not a number.": "Buque {n}: {name} no es un número.",
-    "Ship {n}, {event}: a number is missing ({height}, position or velocity).":
-        "Buque {n}, {event}: falta un número ({height}, posición o velocidad).",
     "Ship file": "Fichero de buques",
     "Save ships": "Guardar buques",
     "Ship": "Buque",
@@ -281,4 +271,26 @@ Frecuencia de la ola y de encuentro [rad/s] de los buques con velocidad:
     "Centre of gravity": "Centro de gravedad",
     "Metacentre": "Metacentro",
     "Calculation point": "Punto de cálculo",
+    "{event}: Z must be positive, the point is above the waterline.":
+        "{event}: Z debe ser positiva, el punto está por encima de la flotación.",
+    "{event}: Z must be negative, the point is below the waterline.":
+        "{event}: Z debe ser negativa, el punto está por debajo de la flotación.",
+    "From the stern, positive forward": "Desde popa, positiva hacia proa",
+    "From the centreline, positive to port": "Desde crujía, positiva hacia babor",
+    "From the waterline, positive upwards.": "Desde la flotación, positiva hacia arriba.",
+    "It is the freeboard at that point.": "Es el francobordo en ese punto.",
+    "The {height} at that point, with negative sign.": "Corresponde a: {height} en ese punto, con signo negativo.",
+    "Ship {n}, {event}: a coordinate is missing (X, Y or Z).": "Buque {n}, {event}: falta una coordenada (X, Y o Z).",
+    "Home and Networks": "Inicio y Redes",
+    "Ship seakeeping prediction with artificial neural networks":
+        "Predicción del comportamiento en la mar de buques con redes neuronales artificiales",
+    "SPRAI predicts how a conventional monohull ship behaves in waves, with or without forward speed. Neural networks trained with a boundary element code (BEM) give the hydrodynamic coefficients from the main dimensions of the ship, and the program solves its motions in seconds. Its networks are read from your folder: better networks, better engine.":
+        "SPRAI predice cómo se comporta en olas un buque monocasco convencional, con o sin velocidad de avance. Unas redes neuronales entrenadas con un código de elementos de contorno (BEM) dan los coeficientes hidrodinámicos a partir de las dimensiones principales del buque, y el programa resuelve sus movimientos en segundos. Las redes se leen de tu carpeta: si mejoras las redes, mejoras el motor de cálculo.",
+    "Hydrodynamics": "Hidrodinámica",
+    "Added mass, damping and wave loads at 7 headings": "Masa añadida, amortiguamiento y fuerzas de ola en 7 rumbos",
+    "RAOs of the 6 motions at any point of the ship": "RAOs de los 6 movimientos en cualquier punto del buque",
+    "Behaviour at sea": "Comportamiento en la mar",
+    "Accelerations, motion sickness, deck wetness, slamming and propeller emergence":
+        "Aceleraciones, mareo, embarque de agua, slamming y emersión de la hélice",
+    "Plots, tables and files for WAMIT, HydroStar and CSV": "Gráficas, tablas y ficheros WAMIT, HydroStar y CSV",
 }

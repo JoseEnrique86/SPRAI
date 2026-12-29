@@ -85,7 +85,9 @@ def save_csv(r, folder):
         _write(path("Seakeeping magnitudes", f"Movements_ship_{s + 1}.csv"), blocks)
         blocks = []
         for e in (e for e in r.events if e["ship"] == s):
-            name = f"{e['kind']} (x = {e['x']:g} m, height = {e['height']:g} m, velocity = {e['velocity']:g} m/s)"
+            name = f"{sk.EVENTS[e['kind']][0]} (x = {e['x']:g} m, y = {e['y']:g} m, z = {e['z']:g} m)"
+            if e["velocity"]:
+                name += f", threshold velocity {e['velocity']:.3g} m/s"
             blocks += [(f"Probability {name}", _HEADINGS, e["probability"]),
                        (f"Events per hour {name}", _HEADINGS, e["per_hour"])]
         if blocks:
@@ -284,6 +286,9 @@ def load_case(path):
             # names used until version 2.2
             for old, new in (("fecha", "date"), ("avisos", "warnings"), ("sucesos", "events"), ("redes", "networks")):
                 info.setdefault(new, info.get(old, []))
+            for e in info["events"]:                        # until 2.3 the height was given instead of the point
+                if "z" not in e:
+                    e.update(y=0.0, z=sk.EVENTS[e["kind"]][2] * e.pop("height"))
             r = cm.Results(cm.Ships(z["ships"]), **{k: z[k] for k in cm.ARRAYS})
     except (OSError, KeyError, ValueError):
         raise cm.SpraiError(tr("{file} is not a case saved by SPRAI.", file=os.path.basename(path))) from None

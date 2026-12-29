@@ -225,38 +225,49 @@ def propeller_emergence(m0, depth):
     return np.exp(-0.5 * depth ** 2 / m0)
 
 
-# name -> (label, meaning of "height")
-EVENTS = {"deck": ("Deck wetness", "freeboard"), "slam": ("Slamming", "draught"),
-          "prop": ("Propeller emergence", "immersion")}
+# name -> (label, height that counts, its sign: 1 the point is over the waterline, -1 under it)
+EVENTS = {"deck": ("Deck wetness", "freeboard", 1), "slam": ("Slamming", "draught", -1),
+          "prop": ("Propeller emergence", "immersion", -1)}
 
 
-def relative_moments(r, s, x):
-    """Moments 0 and 2 [h] of the vertical motion relative to the wave, at x [m] from the stern.
+def threshold_velocity(L):
+    """Relative velocity above which the bottom suffers an impact when it enters the water (Ochi)."""
+    return 0.093 * np.sqrt(cm.GRAV * L)
 
-    The incident wave is exp(i k x cos(beta) - i we t), with its phase measured at midship.
+
+def relative_moments(r, s, x, y=0.0):
+    """Moments 0 and 2 [h] of the vertical motion relative to the wave, at x [m] from the stern and y [m] to port.
+
+    The incident wave is exp(i k (x cos(beta) + y sin(beta)) - i we t), with its phase measured at midship.
     """
     ships = r.ships
     here = points(ships)["p"][s]
-    z = translate_raos(here, np.array([x, 0.0, 0.0]), r.rao[s])[..., 2]
-    k = r.w[s] ** 2 / cm.GRAV
-    wave = np.exp(1j * k * (x - ships.L[s] / 2) * np.cos(np.radians(cm.ANGLES))[:, None])
+    z = translate_raos(here, np.array([x, y, 0.0]), r.rao[s])[..., 2]
+    k, beta = r.w[s] ** 2 / cm.GRAV, np.radians(cm.ANGLES)[:, None]
+    wave = np.exp(1j * k * ((x - ships.L[s] / 2) * np.cos(beta) + y * np.sin(beta)))
     S = np.abs(z - wave) ** 2 * r.Sw[s]
     return [_integrate(S * r.we[s] ** n, r.w[s], r.valid[s]) for n in (0, 2)]
 
 
-def add_event(r, s, kind, x, height, velocity=0.0):
-    """Probability per wave encounter and events per hour, by heading. Stored in r.events."""
+def add_event(r, s, kind, x, y, z):
+    """Probability per wave encounter and events per hour, by heading. Stored in r.events.
+
+    x, y, z: point of the ship studied [m], from the stern, the centreline and the waterline.
+    """
+    label, _, sign = EVENTS[kind]
+    height = sign * z
     if height <= 0:
-        raise cm.SpraiError(tr("{event}: {height} must be greater than zero.", event=tr(EVENTS[kind][0]),
-                                height=tr(EVENTS[kind][1])))
-    m0, m2 = relative_moments(r, s, x)
+        raise cm.SpraiError(tr("{event}: Z must be positive, the point is above the waterline." if sign > 0 else
+                               "{event}: Z must be negative, the point is below the waterline.", event=tr(label)))
+    velocity = float(threshold_velocity(r.ships.L[s])) if kind == "slam" else 0.0
+    m0, m2 = relative_moments(r, s, x, y)
     moving = (m0 > 0) & (m2 > 0)
     a, b = np.where(moving, m0, 1.0), np.where(moving, m2, 1.0)
     p = {"deck": lambda: water_on_deck(a, height), "slam": lambda: slamming(height, velocity, a, b),
          "prop": lambda: propeller_emergence(a, height)}[kind]()
     p = np.where(moving, p, 0.0)
-    event = {"ship": int(s), "kind": kind, "x": float(x), "height": float(height),
-             "velocity": float(velocity), "probability": p.tolist(),
+    event = {"ship": int(s), "kind": kind, "x": float(x), "y": float(y), "z": float(z),
+             "velocity": velocity, "probability": p.tolist(),
              "per_hour": np.where(moving, occurrences_per_hour(a, b, p), 0.0).tolist()}
     r.events.append(event)
     return event

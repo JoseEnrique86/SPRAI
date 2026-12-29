@@ -12,6 +12,7 @@ from PySide6 import QtWidgets as W
 
 import common as cm
 import drawing
+import logo
 import main as program
 import predict as prd
 import save as sv
@@ -133,7 +134,7 @@ def summary(r, s):
              (tr("Motion sickness incidence (MSI) after 2 h"), "%", r.msi[s])]
     for e in r.events:
         if e["ship"] == s:
-            name = tr("{event} at X = {x:g} m", event=tr(sk.EVENTS[e['kind']][0]), x=e['x'])
+            name = f"{tr(sk.EVENTS[e['kind']][0])} ({e['x']:g}, {e['y']:g}, {e['z']:g}) m"
             rows += [(f"{name}: {tr('probability')}", "%", 100 * np.array(e["probability"])),
                      (f"{name}: {tr('events')}", "1/h", e["per_hour"])]
     return rows + [(tr("Wave energy considered"), "%", 100 * r.energy[s])]
@@ -168,12 +169,73 @@ def _button(text, action):
     return b
 
 
+class Banner(W.QFrame):
+    """Presentation of the program: logo, name, what it is and what it does."""
+
+    def __init__(self):
+        super().__init__()
+        box, texts = W.QHBoxLayout(self), W.QVBoxLayout()
+        box.setContentsMargins(214, 16, 28, 18)
+        box.addLayout(texts)
+        for text, style in (
+                ("SPRAI", "font-size: 38px; font-weight: 800; letter-spacing: 6px; color: white"),
+                (tr("Ship seakeeping prediction with artificial neural networks"),
+                 "font-size: 17px; font-weight: 600; color: #8fe9f2"),
+                (tr("SPRAI predicts how a conventional monohull ship behaves in waves, with or without forward speed. "
+                    "Neural networks trained with a boundary element code (BEM) give the hydrodynamic coefficients "
+                    "from the main dimensions of the ship, and the program solves its motions in seconds. "
+                    "Its networks are read from your folder: better networks, better engine."),
+                 "font-size: 13px; color: #e3eef6")):
+            label = W.QLabel(text)
+            label.setWordWrap(True)
+            label.setStyleSheet(style)
+            texts.addWidget(label)
+        cards = W.QHBoxLayout()
+        cards.setSpacing(12)
+        texts.addSpacing(6)
+        texts.addLayout(cards)
+        for title, text in (
+                (tr("Hydrodynamics"), tr("Added mass, damping and wave loads at 7 headings")),
+                (tr("Motions"), tr("RAOs of the 6 motions at any point of the ship")),
+                (tr("Behaviour at sea"), tr("Accelerations, motion sickness, deck wetness, slamming and propeller emergence")),
+                (tr("Results"), tr("Plots, tables and files for WAMIT, HydroStar and CSV"))):
+            card = W.QLabel(f"<b style='color: #ffb347'>{title}</b><br>{text}")
+            card.setWordWrap(True)
+            card.setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
+            card.setStyleSheet("font-size: 12px; color: white; background: rgba(255, 255, 255, 28); "
+                               "border-radius: 8px; padding: 8px")
+            cards.addWidget(card, 1)
+
+    def paintEvent(self, _):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        width, height = self.width(), self.height()
+        shape = QtGui.QPainterPath()
+        shape.addRoundedRect(QtCore.QRectF(self.rect()), 12, 12)
+        p.setClipPath(shape)
+        sky = QtGui.QLinearGradient(0, 0, width, height)
+        sky.setColorAt(0, QtGui.QColor("#0a1c30"))
+        sky.setColorAt(1, QtGui.QColor("#155a86"))
+        p.fillRect(self.rect(), sky)
+        x = np.linspace(0, width, 200)
+        for level, length, phase in ((.62, 520, 0), (.74, 390, 2), (.86, 610, 4)):
+            y = height * level + 12 * np.sin(2 * np.pi * x / length + phase)
+            wave = QtGui.QPolygonF([QtCore.QPointF(a, b) for a, b in zip(x, y)]
+                                   + [QtCore.QPointF(width, height), QtCore.QPointF(0, height)])
+            p.setPen(QtCore.Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(47, 196, 214, 26))
+            p.drawPolygon(wave)
+        size = min(170, height - 24)
+        logo.paint(p, QtCore.QRectF(22 + (170 - size) / 2, (height - size) / 2, size, size))
+
+
 class Window(W.QMainWindow):
     def __init__(self, settings=None):
         super().__init__()
         self.settings = settings or QtCore.QSettings("SPRAI", "SPRAI")
         self.results = None
         self.resize(1180, 800)
+        self.setWindowIcon(QtGui.QIcon(QtGui.QPixmap.fromImage(logo.image())))
         set_language(self.settings.value("language", "en"))
         self._build()
         self.set_ships([EXAMPLE])
@@ -185,7 +247,7 @@ class Window(W.QMainWindow):
         """All the widgets, in the current language."""
         self.setWindowTitle(f"SPRAI {cm.VERSION} · {tr('Seakeeping')}")
         self.tabs = W.QTabWidget()
-        self.tabs.addTab(self._networks_tab(), "1. " + tr("Networks"))
+        self.tabs.addTab(self._home_tab(), "1. " + tr("Home and Networks"))
         self.tabs.addTab(self._ships_tab(), "2. " + tr("Ship and sea"))
         self.tabs.addTab(self._results_tab(), "3. " + tr("Results"))
         other = "es" if language() == "en" else "en"
@@ -240,10 +302,14 @@ class Window(W.QMainWindow):
         self.error(message)
         return None
 
-    ## 1. networks -------------------------------------------------------------------------------
-    def _networks_tab(self):
-        page, box = W.QWidget(), W.QVBoxLayout()
-        page.setLayout(box)
+    ## 1. home and networks -------------------------------------------------------------------------------
+    def _home_tab(self):
+        page, outer = W.QWidget(), W.QVBoxLayout()
+        page.setLayout(outer)
+        outer.addWidget(Banner())
+        group, box = W.QGroupBox(tr("Networks")), W.QVBoxLayout()
+        group.setLayout(box)
+        outer.addWidget(group, 1)
         box.addWidget(W.QLabel(tr("Folder with the weights of the networks (.h5). To improve the prediction, "
                                   "replace the files or choose another folder.")))
         line = W.QHBoxLayout()
@@ -402,16 +468,17 @@ class Window(W.QMainWindow):
 
         self.event_title = heading("")
         self.event_editors, grid = {}, W.QGridLayout()
-        for j, text in enumerate((tr("X from\nstern [m]"), tr("Height\n[m]"), tr("Velocity\n[m/s]")), 1):
+        for j, text in enumerate(("X [m]", "Y [m]", "Z [m]"), 1):
             grid.addWidget(W.QLabel(text), 0, j)
-        for i, (kind, (label, height)) in enumerate(sk.EVENTS.items(), 1):
-            height = tr(height)
-            check = W.QCheckBox(f"{tr(label)}\n({height})")
+        for i, (kind, (label, height, sign)) in enumerate(sk.EVENTS.items(), 1):
+            check = W.QCheckBox(tr(label))
             check.clicked.connect(self._store_events)
-            edits = [editor(tr("Position studied, from the stern")),
-                     editor(tr("{height} at that position", height=height.capitalize()))]
-            if kind == "slam":
-                edits.append(editor(tr("Relative velocity above which there is an impact")))
+            edits = [editor(tr("From the stern, positive forward")),
+                     editor(tr("From the centreline, positive to port")),
+                     editor(tr("From the waterline, positive upwards.") + " " + tr(
+                         "It is the freeboard at that point." if sign > 0 else
+                         "The {height} at that point, with negative sign.", height=tr(height)))]
+            edits[2].setPlaceholderText("> 0" if sign > 0 else "< 0")
             grid.addWidget(check, i, 0)
             for j, edit in enumerate(edits, 1):
                 edit.textEdited.connect(lambda _, c=check: (c.setChecked(True), self._store_events()))
@@ -440,16 +507,16 @@ class Window(W.QMainWindow):
     def _store_events(self, *_):
         self.ship_events[self._row()] = {
             kind: (check.isChecked(), [e.text() for e in edits]) for kind, (check, edits) in self.event_editors.items()}
+        self._sketch()
 
     def _usual_events(self, values):
-        """Usual positions. The freeboard and the immersion of the propeller have to be given."""
+        """Usual points. The height of the deck and the depth of the propeller have to be given."""
         try:
-            L, T = _number(values["L"]), values["T"]
-            speed = .093 * np.sqrt(cm.GRAV * L)           # Ochi's threshold velocity
+            L, T = _number(values["L"]), _number(values["T"])
         except ValueError:
             return {kind: (False, [""] * 3) for kind in sk.EVENTS}
-        return {"deck": (False, [f"{L:g}", ""]), "slam": (False, [f"{.9 * L:g}", T, f"{speed:.3g}"]),
-                "prop": (False, ["0", ""])}
+        return {"deck": (False, [f"{L:g}", "0", ""]), "slam": (False, [f"{.9 * L:g}", "0", f"{-T:g}"]),
+                "prop": (False, ["0", "0", ""])}
 
     def _values(self, n):
         items = [self.ship_table.item(n, i) for i in range(len(cm.COLUMNS))]
@@ -490,7 +557,14 @@ class Window(W.QMainWindow):
             cm.Ships([list(values.values())])
         except (ValueError, cm.SpraiError):
             return
-        self.view.show(values, active)
+        points = []
+        for kind, (on, texts) in self.ship_events[self._row()].items():
+            try:
+                if on:
+                    points.append((tr(sk.EVENTS[kind][0]), tuple(map(_number, texts))))
+            except ValueError:
+                pass                                      # it is still being written
+        self.view.show(values, active, points)
         self.sketch_canvas.draw_idle()
 
     def _turn(self, event):
@@ -516,7 +590,7 @@ class Window(W.QMainWindow):
         for row in table:
             self._append(row)
         for e in events:
-            texts = [f"{e[k]:g}" for k in ("x", "height", "velocity")]
+            texts = [f"{e[k]:g}" for k in "xyz"]
             self.ship_events[e["ship"]][e["kind"]] = (True, texts)
         rows = [self._values(n) for n in range(len(table))]
         self.same_sea.setChecked(all(r[c] == rows[0][c] for r in rows for c in SEA_STATE))
@@ -571,10 +645,8 @@ class Window(W.QMainWindow):
                     try:
                         out.append((n, kind, *map(_number, texts)))
                     except ValueError:
-                        raise cm.SpraiError(tr("Ship {n}, {event}: a number is missing ({height}, position or "
-                                               "velocity).",
-                                               n=n + 1, event=tr(sk.EVENTS[kind][0]).lower(),
-                                               height=tr(sk.EVENTS[kind][1]))) from None
+                        raise cm.SpraiError(tr("Ship {n}, {event}: a coordinate is missing (X, Y or Z).",
+                                               n=n + 1, event=tr(sk.EVENTS[kind][0]).lower())) from None
         return out
 
     def import_ships(self):

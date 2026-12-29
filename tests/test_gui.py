@@ -115,21 +115,21 @@ def test_parameters_of_each_ship(window, weights):  # noqa: F811
 
     w.ship_table.setCurrentCell(1, 0)
     check, edits = w.event_editors["deck"]
-    write(edits[1], "5")
-    assert check.isChecked()
+    write(edits[2], "5")
+    assert check.isChecked() and any("(175, 0, 5) m" in t.get_text() for t in w.sketch.axes[0].texts)
     w.ship_table.setCurrentCell(0, 0)
-    assert not check.isChecked() and edits[1].text() == ""
+    assert not check.isChecked() and edits[2].text() == ""
     w.compute()
-    assert not w.errors and [(e["ship"], e["height"]) for e in w.results.events] == [(1, 5)]
+    assert not w.errors and [(e["ship"], e["z"]) for e in w.results.events] == [(1, 5)]
     w.ship.setCurrentIndex(1)
     w.views.setCurrentIndex(w.views.count() - 1)
     assert w.sum_table.rowCount() == 23
 
     w.set_ships(w.results.ships.table, w.results.events)  # as when a case is opened
-    assert w.same_sea.isChecked() and w.events() == [(1, "deck", 175, 5, 0)]
+    assert w.same_sea.isChecked() and w.events() == [(1, "deck", 175, 0, 5)]
     w.ship_table.setCurrentCell(0, 0)
     w.remove_ship()                                      # events stay with their ship
-    assert w.events() == [(0, "deck", 175, 5, 0)]
+    assert w.events() == [(0, "deck", 175, 0, 5)]
     w.add_ship()
     assert len(w.events()) == 2 and w.ship_table.verticalHeaderItem(1).text() == "Ship 2"
     write(w.event_editors["prop"][1][0], "3")
@@ -193,8 +193,8 @@ def test_language(window, weights):  # noqa: F811
     w.ship_table.setCurrentCell(1, 3)
     w.fields["Hs"].setText("4")
     w.fields["Hs"].textEdited.emit("4")
-    w.event_editors["deck"][1][1].setText("6")
-    w.event_editors["deck"][1][1].textEdited.emit("6")
+    w.event_editors["deck"][1][2].setText("6")
+    w.event_editors["deck"][1][2].textEdited.emit("6")
     w.compute()
     w.views.setCurrentIndex(3)
     w.part.setCurrentIndex(2)
@@ -202,11 +202,11 @@ def test_language(window, weights):  # noqa: F811
     before, table = w.results, w.ships().table
     try:
         w.language_button.click()
-        assert w.tabs.tabText(1) == "2. Buque y mar" and w.language_button.text() == "English"
+        assert w.tabs.tabText(0) == "1. Inicio y Redes" and w.tabs.tabText(1) == "2. Buque y mar" and w.language_button.text() == "English"
         assert "Buque 2" in w.notice.text() and "18 de 18" in w.net_state.text()
         assert "Amortiguamiento" in w.figure.get_suptitle() and "Filas 5 y 6" in w.part.currentText()
         # nothing is lost
-        assert w.results is before and w.events() == [(1, "deck", 175, 6)] and w.fields["Hs"].text() == "4"
+        assert w.results is before and w.events() == [(1, "deck", 175, 0, 6)] and w.fields["Hs"].text() == "4"
         np.testing.assert_array_equal(w.ships().table, table)
         assert (w.tabs.currentIndex(), w.views.currentIndex(), w.ship_table.currentRow()) == (2, 3, 1)
         assert not w.headings[0].isChecked() and w.headings[1].isChecked()
