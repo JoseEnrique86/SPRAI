@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+build/
+dist/
+.pytest_cache/
+
+# trained networks are private: never commit them
+*.h5
+*.keras
+ANN/
+ANNs/
+redes.json
+
+# results
+SPRAI_*/
+*.npz

@@ -1,4 +1,60 @@
 # SPRAI
-Program for seakeeping prediction based on IA
 
-The program cannot run without a folder with trained neural networks. The folder called ANNs now is empty.
+Comportamiento en la mar de buques monocasco convencionales con redes neuronales artificiales.
+
+Las redes predicen los coeficientes hidrodinámicos (masa añadida, amortiguamiento y fuerzas de excitación), con y sin velocidad de avance. A partir de ellos el programa calcula RAOs, espectros de respuesta, movimientos, aceleraciones, magnitud subjetiva (SM) e índice de mareo (MSI).
+
+**Los pesos de las redes no se distribuyen con el programa.** Son privados y se leen de la carpeta que elija el usuario.
+
+## Uso
+
+1. **Redes:** elige la carpeta con los ficheros `.h5`. El programa indica cuáles son correctos, cuáles faltan y cuáles no encajan.
+2. **Buque y mar:** rellena los datos o importa un CSV como `input_example.csv`, y pulsa *Calcular*.
+3. **Resultados:** consulta gráficas y tablas. *Guardar resultados* crea una carpeta nueva con los CSV y un `caso.npz`, que se puede volver a abrir.
+
+El ejecutable de Windows se genera en GitHub Actions (*Windows executable*, archivo `SPRAI-windows`). Se descomprime y se abre `SPRAI.exe`; no hace falta instalar Python.
+
+Con Python:
+
+```
+pip install -r requirements.txt
+python main.py                                                        # interfaz
+python main.py --pesos CARPETA --entrada input.csv --salida CARPETA   # sin interfaz
+```
+
+## Cambiar las redes
+
+| Cambio | Qué hacer |
+| --- | --- |
+| Pesos, número de capas o neuronas, activación | Sustituir el `.h5` por otro con el mismo nombre |
+| Nombre, entradas, orden de entradas o salidas | Pulsar *Crear redes.json* y editarlo en la carpeta de pesos |
+
+Las redes se guardan con `model.save("nombre.h5")` de Keras. Se admiten capas densas, BatchNormalization y Dropout, con activación sigmoide, ReLU, tanh o lineal. No hace falta TensorFlow.
+
+Entradas disponibles en `redes.json`: `B/L`, `T/L`, `Cb`, `Cf`, `Cm`, `CC`, `Xb/L`, `Zb/T`, `Fn`, `we` (frecuencia de encuentro) y `w` (frecuencia de la ola), estas dos para el buque de eslora unidad. Las salidas son `a11`…`a66`, `b11`…`b66` y las cargas, como `fx_cos@30`. Una salida `-` se ignora.
+
+Cada resultado guarda en `informe.json` la huella SHA-256 de los ficheros usados, para saber con qué redes se calculó.
+
+## Convenios
+
+- Las coordenadas X se miden desde popa, y las Z desde la flotación, positivas hacia arriba.
+- Rumbo 180° es mar de proa y 0° mar de popa.
+- Las frecuencias de `common.py` corresponden a un buque de eslora unidad. A escala real se escala la longitud de onda con la eslora.
+- Con velocidad de avance, la ecuación del movimiento, las velocidades y las aceleraciones usan la frecuencia de encuentro.
+- Una frecuencia de encuentro menor que 1 rad/s (eslora unidad) no es válida. Se marca como 9999,9 y no interviene en ningún resultado. El programa avisa si por ello se pierde más del 5 % de la energía del oleaje.
+- `Mod`: 1 Pierson-Moskowitz, 2 JONSWAP. `Dir`: dirección principal en grados, o -1 sin dispersión.
+- Las matrices y fuerzas guardadas se refieren a la sección media, en crujía y en la flotación.
+
+## Ficheros
+
+| Fichero | Contenido |
+| --- | --- |
+| `common.py` | Constantes, datos del buque y resultados |
+| `predict.py` | Lectura de las redes y coeficientes hidrodinámicos, con y sin velocidad |
+| `seakeeping.py` | RAOs, espectros y magnitudes de comportamiento |
+| `save.py` | Guardado y reapertura de resultados |
+| `gui.py` | Interfaz |
+| `main.py` | Arranque |
+| `tools/random_weights.py` | Crea redes con pesos aleatorios, solo para probar el programa |
+
+Pruebas: `python -m pytest`.
